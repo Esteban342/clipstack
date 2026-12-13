@@ -1,0 +1,25 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { ClipItem } from "../types/clipboard";
+
+export async function fetchClips(): Promise<ClipItem[]> {
+  return invoke<ClipItem[]>("get_clips");
+}
+
+export async function pasteClip(id: number): Promise<void> {
+  return invoke<void>("paste_clip", { id });
+}
+
+export function onClipboardUpdated(
+  callback: (item: ClipItem) => void
+): Promise<UnlistenFn> {
+  return listen<ClipItem>("clipboard-updated", (event) => {
+    callback(event.payload);
+  });
+}
+
+export function onPopupOpened(callback: () => void): Promise<UnlistenFn> {
+  return listen("popup-opened", () => {
+    callback();
+  });
+}
