@@ -8,22 +8,58 @@
     <script type="module" src="/src/main.ts" defer></script>
   </head>
   <body>
-    <main class="popup-shell">
-      <header class="popup-header">
-        <div class="brand" data-tauri-drag-region>
-          <span class="brand-dot" data-tauri-drag-region></span>
-          <span class="brand-title" data-tauri-drag-region>ClipStack</span>
-          <span id="clip-count" class="count-badge">0</span>
+    <main id="palette" class="palette">
+      <header class="top-bar">
+        <svg
+          class="search-icon"
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <circle cx="11" cy="11" r="8"></circle>
+          <path d="m21 21-4.3-4.3"></path>
+        </svg>
+        <input
+          id="search-input"
+          class="search-input"
+          type="text"
+          placeholder="Buscar en el historial... (presiona /)"
+          autocomplete="off"
+        />
+        <div class="filter-tabs" role="tablist">
+          <button class="filter-tab active" data-filter="all">Todo</button>
+          <button class="filter-tab" data-filter="text">Texto</button>
+          <button class="filter-tab" data-filter="image">Fotos</button>
         </div>
-        <button id="close-btn" class="close-btn" title="Ocultar (Esc)">✕</button>
       </header>
 
-      <section id="clip-list" class="clip-list" aria-label="Almacén del portapapeles"></section>
+      <section class="workspace">
+        <div id="list-pane" class="list-pane">
+          <div id="selection-rail" class="selection-rail"></div>
+          <div id="clip-rows" class="clip-rows"></div>
+        </div>
 
-      <footer class="popup-footer">
-        <span><kbd>Rueda</kbd> / <kbd>↑↓</kbd> elegir</span>
-        <span><kbd>Enter</kbd> / <kbd>1-9</kbd> pegar</span>
-        <span><kbd>Esc</kbd> cerrar</span>
+        <aside class="preview-pane">
+          <div id="preview-stage" class="preview-stage"></div>
+          <div id="preview-specs" class="preview-specs"></div>
+        </aside>
+      </section>
+
+      <footer class="bottom-bar" data-tauri-drag-region>
+        <div class="brand-word" data-tauri-drag-region>
+          Clip<span>Stack</span> · <span id="counter">0</span>
+        </div>
+        <div class="hints">
+          <span class="hint-item"><kbd>Rueda</kbd><kbd>↑↓</kbd> mover</span>
+          <span class="hint-item"><kbd>↵</kbd> pegar</span>
+          <span class="hint-item"><kbd>1-9</kbd> directo</span>
+          <span class="hint-item"><kbd>Esc</kbd></span>
+        </div>
       </footer>
     </main>
   </body>

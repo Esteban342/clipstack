@@ -1,72 +1,83 @@
-import type { ClipItem } from "../types/clipboard";
+import type { ClipItem, ClipKind } from "../types/clipboard";
 
-export function createClipCard(
+function createRowIcon(kind: ClipKind): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "row-icon");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.8");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+
+  if (kind === "image") {
+    const rect = document.createElementNS(ns, "rect");
+    rect.setAttribute("width", "18");
+    rect.setAttribute("height", "18");
+    rect.setAttribute("x", "3");
+    rect.setAttribute("y", "3");
+    rect.setAttribute("rx", "2");
+
+    const circle = document.createElementNS(ns, "circle");
+    circle.setAttribute("cx", "9");
+    circle.setAttribute("cy", "9");
+    circle.setAttribute("r", "2");
+
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", "m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21");
+
+    svg.append(rect, circle, path);
+  } else {
+    const p1 = document.createElementNS(ns, "path");
+    p1.setAttribute("d", "M17 6H3");
+    const p2 = document.createElementNS(ns, "path");
+    p2.setAttribute("d", "M21 12H3");
+    const p3 = document.createElementNS(ns, "path");
+    p3.setAttribute("d", "M15.1 18H3");
+    svg.append(p1, p2, p3);
+  }
+
+  return svg;
+}
+
+export function createClipRow(
   item: ClipItem,
   index: number,
   isSelected: boolean,
   onPaste: (item: ClipItem) => void,
-  onSelect: (index: number) => void
+  onHover: (index: number) => void
 ): HTMLElement {
-  const card = document.createElement("article");
-  card.className = isSelected ? "clip-card selected" : "clip-card";
-  card.dataset.index = String(index);
+  const row = document.createElement("div");
+  row.className = isSelected ? "clip-row selected" : "clip-row";
 
-  const badge = document.createElement("span");
-  badge.className = "clip-index";
-  badge.textContent = index < 9 ? String(index + 1) : "•";
+  const num = document.createElement("span");
+  num.className = "row-num";
+  num.textContent = index < 9 ? String(index + 1) : "·";
 
-  const body = document.createElement("div");
-  body.className = "clip-body";
+  const icon = createRowIcon(item.kind);
 
-  if (item.kind === "image" && item.thumbnail_base64) {
-    const imgWrap = document.createElement("div");
-    imgWrap.className = "clip-image-wrap";
+  const title = document.createElement("span");
+  title.className = "row-title";
+  title.textContent = item.text_preview;
 
-    const img = document.createElement("img");
-    img.className = "clip-thumb";
-    img.src = item.thumbnail_base64;
-    img.alt = "Miniatura copiada";
-
-    const info = document.createElement("div");
-    info.className = "clip-body";
-
-    const tag = document.createElement("span");
-    tag.className = "clip-tag img-tag";
-    tag.textContent = "IMAGEN";
-
-    const dims = document.createElement("span");
-    dims.className = "clip-dims";
-    dims.textContent =
-      item.width && item.height ? `${item.width} × ${item.height} px` : "Imagen";
-
-    info.append(tag, dims);
-    imgWrap.append(img, info);
-    body.appendChild(imgWrap);
+  const meta = document.createElement("span");
+  meta.className = "row-meta";
+  if (item.kind === "image" && item.width && item.height) {
+    meta.textContent = `${item.width}×${item.height}`;
   } else {
-    const textEl = document.createElement("p");
-    textEl.className = "clip-text";
-    textEl.textContent = item.text_preview;
-
-    const meta = document.createElement("div");
-    meta.className = "clip-meta";
-
-    const tag = document.createElement("span");
-    tag.className = "clip-tag";
-    tag.textContent = "TEXTO";
-
-    meta.appendChild(tag);
-    body.append(textEl, meta);
+    meta.textContent = `${item.full_text.length}c`;
   }
 
-  card.append(badge, body);
+  row.append(num, icon, title, meta);
 
-  card.addEventListener("mouseenter", () => {
-    onSelect(index);
+  row.addEventListener("mouseenter", () => {
+    onHover(index);
   });
 
-  card.addEventListener("click", () => {
+  row.addEventListener("click", () => {
     onPaste(item);
   });
 
-  return card;
+  return row;
 }

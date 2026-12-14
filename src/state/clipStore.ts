@@ -1,18 +1,18 @@
-import type { ClipItem } from "../types/clipboard";
+import type { ClipItem, ClipKind } from "../types/clipboard";
 
-const MAX_ITEMS = 15;
+export type FilterKind = "all" | ClipKind;
+
+const MAX_ITEMS = 20;
 
 export class ClipStore {
   private items: ClipItem[] = [];
+  private filter: FilterKind = "all";
+  private searchQuery = "";
   private selectedIndex = 0;
 
   setItems(items: ClipItem[]): void {
     this.items = items;
-    if (this.items.length === 0) {
-      this.selectedIndex = 0;
-    } else if (this.selectedIndex >= this.items.length) {
-      this.selectedIndex = this.items.length - 1;
-    }
+    this.clampSelection();
   }
 
   prependItem(item: ClipItem): void {
@@ -23,8 +23,28 @@ export class ClipStore {
     this.selectedIndex = 0;
   }
 
-  getItems(): ClipItem[] {
-    return this.items;
+  setFilter(filter: FilterKind): void {
+    this.filter = filter;
+    this.selectedIndex = 0;
+  }
+
+  setSearchQuery(query: string): void {
+    this.searchQuery = query.trim().toLowerCase();
+    this.selectedIndex = 0;
+  }
+
+  getSearchQuery(): string {
+    return this.searchQuery;
+  }
+
+  getFilteredItems(): ClipItem[] {
+    return this.items.filter((item) => {
+      if (this.filter !== "all" && item.kind !== this.filter) return false;
+      if (!this.searchQuery) return true;
+      const target =
+        item.kind === "text" ? item.full_text : item.text_preview;
+      return target.toLowerCase().includes(this.searchQuery);
+    });
   }
 
   getSelectedIndex(): number {
@@ -32,13 +52,14 @@ export class ClipStore {
   }
 
   setSelectedIndex(index: number): void {
-    if (this.items.length === 0) {
+    const len = this.getFilteredItems().length;
+    if (len === 0) {
       this.selectedIndex = 0;
       return;
     }
     if (index < 0) {
-      this.selectedIndex = this.items.length - 1;
-    } else if (index >= this.items.length) {
+      this.selectedIndex = len - 1;
+    } else if (index >= len) {
       this.selectedIndex = 0;
     } else {
       this.selectedIndex = index;
@@ -54,11 +75,21 @@ export class ClipStore {
   }
 
   getSelectedItem(): ClipItem | null {
-    return this.items[this.selectedIndex] ?? null;
+    const filtered = this.getFilteredItems();
+    return filtered[this.selectedIndex] ?? null;
   }
 
   getByShortcutNumber(num: number): ClipItem | null {
-    const index = num - 1;
-    return this.items[index] ?? null;
+    const filtered = this.getFilteredItems();
+    return filtered[num - 1] ?? null;
+  }
+
+  private clampSelection(): void {
+    const len = this.getFilteredItems().length;
+    if (len === 0) {
+      this.selectedIndex = 0;
+    } else if (this.selectedIndex >= len) {
+      this.selectedIndex = len - 1;
+    }
   }
 }

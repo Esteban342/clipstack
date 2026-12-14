@@ -14,8 +14,8 @@
     "windows": [
       {
         "title": "ClipStack",
-        "width": 360,
-        "height": 460,
+        "width": 600,
+        "height": 390,
         "resizable": false,
         "decorations": false,
         "transparent": true,

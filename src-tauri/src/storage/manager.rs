@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-const MAX_ITEMS: usize = 15;
+const MAX_ITEMS: usize = 20;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -23,12 +23,13 @@ pub struct StoredClip {
     pub height: Option<u32>,
 }
 
-/// Versión ligera que enviaremos al Frontend (HTML/TypeScript)
+/// Versión que enviamos al Frontend (resumen para lista + texto completo para panel derecho)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClipItemDto {
     pub id: u64,
     pub kind: ClipKind,
     pub text_preview: String,
+    pub full_text: String,
     pub thumbnail_base64: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
@@ -36,23 +37,41 @@ pub struct ClipItemDto {
 
 impl StoredClip {
     pub fn to_dto(&self) -> ClipItemDto {
-        let text_preview = match &self.text {
+        let (text_preview, full_text) = match &self.text {
             Some(t) => {
                 let single_line = t.trim().replace("\r\n", " ").replace('\n', " ");
-                if single_line.chars().count() > 120 {
-                    let cut: String = single_line.chars().take(120).collect();
+                let preview = if single_line.chars().count() > 100 {
+                    let cut: String = single_line.chars().take(100).collect();
                     format!("{cut}...")
                 } else {
                     single_line
-                }
+                };
+
+                // Limitamos la vista previa a 6,000 caracteres para no alentar la UI
+                // (al pegar siempre se usa el texto completo real guardado en StoredClip)
+                let full = if t.chars().count() > 6000 {
+                    let cut: String = t.chars().take(6000).collect();
+                    format!("{cut}\n\n[... texto recortado solo en la vista previa ...]")
+                } else {
+                    t.clone()
+                };
+
+                (preview, full)
             }
-            None => String::from("[Imagen]"),
+            None => {
+                let label = match (self.width, self.height) {
+                    (Some(w), Some(h)) => format!("Imagen {w}×{h}"),
+                    _ => String::from("Imagen"),
+                };
+                (label, String::new())
+            }
         };
 
         ClipItemDto {
             id: self.id,
             kind: self.kind.clone(),
             text_preview,
+            full_text,
             thumbnail_base64: self.thumbnail_base64.clone(),
             width: self.width,
             height: self.height,
@@ -93,7 +112,6 @@ impl ClipboardStore {
             return None;
         }
 
-        // Evitar guardar duplicado si acabas de copiar exactamente lo mismo
         if let Some(first) = guard.items.front() {
             if first.kind == ClipKind::Text && first.text.as_deref() == Some(&text) {
                 return None;
