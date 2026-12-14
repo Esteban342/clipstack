@@ -66,8 +66,8 @@ impl ClipMonitorHandler {
                     return;
                 }
 
-                // Crear miniatura ligera (máx 240x160) para mostrar en la interfaz HTML
-                let thumb = dyn_img.thumbnail(240, 160);
+                // Crear miniatura ligera (máx 480x160) para mostrar en la interfaz HTML
+                let thumb = dyn_img.thumbnail(480, 160);
                 let mut thumb_bytes = Vec::new();
                 if thumb
                     .write_to(&mut Cursor::new(&mut thumb_bytes), ImageFormat::Png)
