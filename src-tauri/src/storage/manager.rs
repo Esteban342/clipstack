@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const MAX_ITEMS: usize = 20;
 
@@ -11,7 +12,6 @@ pub enum ClipKind {
     Image,
 }
 
-/// Lo que guardamos internamente en Rust (datos completos)
 #[derive(Debug, Clone)]
 pub struct StoredClip {
     pub id: u64,
@@ -23,7 +23,6 @@ pub struct StoredClip {
     pub height: Option<u32>,
 }
 
-/// Versión que enviamos al Frontend (resumen para lista + texto completo para panel derecho)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClipItemDto {
     pub id: u64,
@@ -47,8 +46,6 @@ impl StoredClip {
                     single_line
                 };
 
-                // Limitamos la vista previa a 6,000 caracteres para no alentar la UI
-                // (al pegar siempre se usa el texto completo real guardado en StoredClip)
                 let full = if t.chars().count() > 6000 {
                     let cut: String = t.chars().take(6000).collect();
                     format!("{cut}\n\n[... texto recortado solo en la vista previa ...]")
@@ -82,7 +79,8 @@ impl StoredClip {
 pub struct ClipboardStoreInner {
     pub items: VecDeque<StoredClip>,
     pub next_id: u64,
-    pub ignore_next_change: bool,
+    pub ignore_until: Option<Instant>,
+    pub active_index: usize,
 }
 
 pub struct ClipboardStore {
@@ -95,17 +93,45 @@ impl ClipboardStore {
             inner: Mutex::new(ClipboardStoreInner {
                 items: VecDeque::with_capacity(MAX_ITEMS),
                 next_id: 1,
-                ignore_next_change: false,
+                ignore_until: None,
+                active_index: 0,
             }),
+        }
+    }
+
+    pub fn ignore_changes_for(&self, duration: Duration) {
+        if let Ok(mut guard) = self.inner.lock() {
+            if duration.is_zero() {
+                guard.ignore_until = None;
+            } else {
+                guard.ignore_until = Some(Instant::now() + duration);
+            }
+        }
+    }
+
+    pub fn should_ignore_change(&self) -> bool {
+        match self.inner.lock() {
+            Ok(mut guard) => {
+                if let Some(until) = guard.ignore_until {
+                    if Instant::now() < until {
+                        return true;
+                    }
+                    guard.ignore_until = None;
+                }
+                false
+            }
+            Err(_) => false,
         }
     }
 
     pub fn add_text(&self, text: String) -> Option<ClipItemDto> {
         let mut guard = self.inner.lock().ok()?;
 
-        if guard.ignore_next_change {
-            guard.ignore_next_change = false;
-            return None;
+        if let Some(until) = guard.ignore_until {
+            if Instant::now() < until {
+                return None;
+            }
+            guard.ignore_until = None;
         }
 
         if text.trim().is_empty() {
@@ -133,6 +159,7 @@ impl ClipboardStore {
 
         let dto = clip.to_dto();
         guard.items.push_front(clip);
+        guard.active_index = 0;
 
         if guard.items.len() > MAX_ITEMS {
             guard.items.pop_back();
@@ -150,9 +177,11 @@ impl ClipboardStore {
     ) -> Option<ClipItemDto> {
         let mut guard = self.inner.lock().ok()?;
 
-        if guard.ignore_next_change {
-            guard.ignore_next_change = false;
-            return None;
+        if let Some(until) = guard.ignore_until {
+            if Instant::now() < until {
+                return None;
+            }
+            guard.ignore_until = None;
         }
 
         if let Some(first) = guard.items.front() {
@@ -176,6 +205,7 @@ impl ClipboardStore {
 
         let dto = clip.to_dto();
         guard.items.push_front(clip);
+        guard.active_index = 0;
 
         if guard.items.len() > MAX_ITEMS {
             guard.items.pop_back();
@@ -192,13 +222,33 @@ impl ClipboardStore {
     }
 
     pub fn get_by_id(&self, id: u64) -> Option<StoredClip> {
-        let guard = self.inner.lock().ok()?;
-        guard.items.iter().find(|item| item.id == id).cloned()
+        let mut guard = self.inner.lock().ok()?;
+        let pos = guard.items.iter().position(|item| item.id == id)?;
+        guard.active_index = pos;
+        guard.items.get(pos).cloned()
     }
 
-    pub fn set_ignore_next(&self, value: bool) {
-        if let Ok(mut guard) = self.inner.lock() {
-            guard.ignore_next_change = value;
+    pub fn step_and_get(&self, delta: isize) -> Option<(usize, StoredClip)> {
+        let mut guard = self.inner.lock().ok()?;
+        let len = guard.items.len();
+        if len == 0 {
+            return None;
         }
+
+        let current = guard.active_index.min(len - 1) as isize;
+        let next = (current + delta).rem_euclid(len as isize) as usize;
+        guard.active_index = next;
+        guard.items.get(next).cloned().map(|clip| (next, clip))
+    }
+
+    pub fn get_by_slot(&self, slot: usize) -> Option<StoredClip> {
+        if slot == 0 {
+            return None;
+        }
+        let mut guard = self.inner.lock().ok()?;
+        let idx = slot - 1;
+        let clip = guard.items.get(idx).cloned()?;
+        guard.active_index = idx;
+        Some(clip)
     }
 }

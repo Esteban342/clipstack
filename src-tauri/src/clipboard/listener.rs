@@ -26,8 +26,16 @@ impl ClipMonitorHandler {
     }
 
     fn handle_change(&mut self) {
+        if self.store.should_ignore_change() {
+            return;
+        }
+
         // Pequeña pausa (25 ms) para evitar que Windows o Chrome sigan bloqueando el portapapeles
         std::thread::sleep(Duration::from_millis(25));
+
+        if self.store.should_ignore_change() {
+            return;
+        }
 
         if self.clipboard.is_none() {
             self.clipboard = Clipboard::new().ok();
@@ -66,8 +74,8 @@ impl ClipMonitorHandler {
                     return;
                 }
 
-                // Crear miniatura ligera (máx 480x160) para mostrar en la interfaz HTML
-                let thumb = dyn_img.thumbnail(480, 160);
+                // Crear miniatura ligera (máx 480x360) para mostrar en la interfaz HTML
+                let thumb = dyn_img.thumbnail(480, 360);
                 let mut thumb_bytes = Vec::new();
                 if thumb
                     .write_to(&mut Cursor::new(&mut thumb_bytes), ImageFormat::Png)
