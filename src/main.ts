@@ -2,6 +2,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createClipRow } from "./components/ClipCard";
 import {
   fetchClips,
+  onClipboardCleared,
   onClipboardUpdated,
   onPopupOpened,
   pasteClip,
@@ -283,6 +284,12 @@ async function init(): Promise<void> {
     filterTabs.forEach((t) =>
       t.classList.toggle("active", t.dataset.filter === "all")
     );
+
+    await onClipboardCleared(() => {
+    store.setItems([]);
+    renderList();
+  });
+  
     store.setItems(latest);
     store.resetSelection();
     renderList(true);

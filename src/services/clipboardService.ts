@@ -23,3 +23,9 @@ export function onPopupOpened(callback: () => void): Promise<UnlistenFn> {
     callback();
   });
 }
+
+export function onClipboardCleared(callback: () => void): Promise<UnlistenFn> {
+  return listen("clipboard-cleared", () => {
+    callback();
+  });
+}

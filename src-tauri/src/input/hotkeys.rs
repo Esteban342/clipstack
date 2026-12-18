@@ -1,5 +1,6 @@
-use crate::input::paster::{paste_slot_direct, swap_live_clip};
+use crate::input::paster::swap_live_clip;
 use crate::storage::manager::ClipboardStore;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
@@ -7,12 +8,20 @@ use tauri_plugin_global_shortcut::{
     Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState,
 };
 
+static ACTION_RUNNING: AtomicBool = AtomicBool::new(false);
+
 pub fn register_global_shortcuts(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let alt_shift = Modifiers::ALT | Modifiers::SHIFT;
+
     app.plugin(
         tauri_plugin_global_shortcut::Builder::new()
-            .with_handler(|app_handle, shortcut, event| {
+            .with_handler(move |app_handle, shortcut, event| {
                 if event.state != ShortcutState::Pressed {
                     return;
+                }
+                
+                if app_handle.state::<Arc<ClipboardStore>>().is_paused() {
+                  return;
                 }
 
                 if shortcut.matches(Modifiers::ALT, Code::KeyV) {
@@ -20,15 +29,22 @@ pub fn register_global_shortcuts(app: &AppHandle) -> Result<(), Box<dyn std::err
                     return;
                 }
 
-                let delta = if shortcut.matches(Modifiers::ALT, Code::ArrowDown) {
-                    Some(1)
-                } else if shortcut.matches(Modifiers::ALT, Code::ArrowUp) {
+                let delta = if shortcut.matches(alt_shift, Code::KeyQ) {
                     Some(-1)
+                } else if shortcut.matches(alt_shift, Code::KeyW) {
+                    Some(1)
                 } else {
                     None
                 };
 
                 if let Some(step) = delta {
+                    if ACTION_RUNNING
+                        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_err()
+                    {
+                        return;
+                    }
+
                     let handle = app_handle.clone();
                     std::thread::spawn(move || {
                         ensure_popup_hidden(&handle);
@@ -36,32 +52,8 @@ pub fn register_global_shortcuts(app: &AppHandle) -> Result<(), Box<dyn std::err
                         if let Err(err) = swap_live_clip(step, &store) {
                             eprintln!("[ClipStack] Error al cambiar en vivo: {err}");
                         }
-                    });
-                    return;
-                }
-
-                let slot = if shortcut.matches(Modifiers::ALT, Code::Digit1) {
-                    Some(1)
-                } else if shortcut.matches(Modifiers::ALT, Code::Digit2) {
-                    Some(2)
-                } else if shortcut.matches(Modifiers::ALT, Code::Digit3) {
-                    Some(3)
-                } else if shortcut.matches(Modifiers::ALT, Code::Digit4) {
-                    Some(4)
-                } else if shortcut.matches(Modifiers::ALT, Code::Digit5) {
-                    Some(5)
-                } else {
-                    None
-                };
-
-                if let Some(slot_num) = slot {
-                    let handle = app_handle.clone();
-                    std::thread::spawn(move || {
-                        ensure_popup_hidden(&handle);
-                        let store = Arc::clone(handle.state::<Arc<ClipboardStore>>().inner());
-                        if let Err(err) = paste_slot_direct(slot_num, &store) {
-                            eprintln!("[ClipStack] Error en pegado directo: {err}");
-                        }
+                        std::thread::sleep(Duration::from_millis(90));
+                        ACTION_RUNNING.store(false, Ordering::SeqCst);
                     });
                 }
             })
@@ -70,13 +62,14 @@ pub fn register_global_shortcuts(app: &AppHandle) -> Result<(), Box<dyn std::err
 
     let shortcuts = [
         ("Alt+V", Shortcut::new(Some(Modifiers::ALT), Code::KeyV)),
-        ("Alt+Abajo", Shortcut::new(Some(Modifiers::ALT), Code::ArrowDown)),
-        ("Alt+Arriba", Shortcut::new(Some(Modifiers::ALT), Code::ArrowUp)),
-        ("Alt+1", Shortcut::new(Some(Modifiers::ALT), Code::Digit1)),
-        ("Alt+2", Shortcut::new(Some(Modifiers::ALT), Code::Digit2)),
-        ("Alt+3", Shortcut::new(Some(Modifiers::ALT), Code::Digit3)),
-        ("Alt+4", Shortcut::new(Some(Modifiers::ALT), Code::Digit4)),
-        ("Alt+5", Shortcut::new(Some(Modifiers::ALT), Code::Digit5)),
+        (
+            "Alt+Shift+Q",
+            Shortcut::new(Some(alt_shift), Code::KeyQ),
+        ),
+        (
+            "Alt+Shift+W",
+            Shortcut::new(Some(alt_shift), Code::KeyW),
+        ),
     ];
 
     for (label, shortcut) in shortcuts {
@@ -84,6 +77,8 @@ pub fn register_global_shortcuts(app: &AppHandle) -> Result<(), Box<dyn std::err
             eprintln!("[ClipStack] No se pudo registrar {label}: {err}");
         }
     }
+
+    println!("[ClipStack] Atajos seguros activos: Alt+V (ventana) | Alt+Shift+Q (anterior) | Alt+Shift+W (siguiente)");
 
     Ok(())
 }

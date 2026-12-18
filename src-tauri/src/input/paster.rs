@@ -9,16 +9,49 @@ use std::sync::Arc;
 use std::time::Duration;
 use tauri::WebviewWindow;
 
+const VK_Q: u16 = 0x51;
+const VK_W: u16 = 0x57;
+
+#[cfg(target_os = "windows")]
+fn is_key_down(vk: u16) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 }
+}
+
 #[cfg(target_os = "windows")]
 fn is_alt_pressed() -> bool {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
-    unsafe { (GetAsyncKeyState(VK_MENU as i32) as u16 & 0x8000) != 0 }
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_MENU;
+    is_key_down(VK_MENU)
+}
+
+#[cfg(target_os = "windows")]
+fn is_shift_pressed() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
+    is_key_down(VK_SHIFT)
+}
+
+#[cfg(target_os = "windows")]
+fn wait_until_qw_released() {
+    for _ in 0..40 {
+        if !is_key_down(VK_Q) && !is_key_down(VK_W) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(8));
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
 fn is_alt_pressed() -> bool {
     false
 }
+
+#[cfg(not(target_os = "windows"))]
+fn is_shift_pressed() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "windows"))]
+fn wait_until_qw_released() {}
 
 fn write_clip_to_clipboard(clip: &StoredClip, store: &Arc<ClipboardStore>) -> Result<(), String> {
     let mut clipboard =
@@ -95,21 +128,24 @@ pub fn paste_clip_by_id(
     Ok(())
 }
 
-/// Prepara y carga la foto nueva ANTES del Ctrl+Z para que el intercambio sea instantáneo
+/// Cambia en vivo el último elemento pegado esperando a que sueltes Q/W
+/// y dando 100 ms para que Google Docs procese el Ctrl+Z limpio.
 pub fn swap_live_clip(delta: isize, store: &Arc<ClipboardStore>) -> Result<(), String> {
+    let should_undo = store.has_recent_activity();
+
     let Some((index, clip)) = store.step_and_get(delta) else {
         return Ok(());
     };
 
-    // 1. Poner el reemplazo en el portapapeles PRIMERO (mientras sigues viendo la foto vieja)
     write_clip_to_clipboard(&clip, store)?;
+    wait_until_qw_released();
 
     let mut enigo = Enigo::new(&Settings::default())
         .map_err(|e| format!("No se pudo iniciar simulador de teclado: {e}"))?;
 
     let alt_was_down = is_alt_pressed();
+    let shift_was_down = is_shift_pressed();
 
-    // 2. Deshacer y pegar el reemplazo en 35 ms
     enigo
         .key(Key::Control, Press)
         .map_err(|e| format!("Error presionando Ctrl: {e}"))?;
@@ -117,52 +153,19 @@ pub fn swap_live_clip(delta: isize, store: &Arc<ClipboardStore>) -> Result<(), S
     if alt_was_down {
         let _ = enigo.key(Key::Alt, Release);
     }
-
-    enigo
-        .key(Key::Unicode('z'), Click)
-        .map_err(|e| format!("Error presionando Z: {e}"))?;
-
-    std::thread::sleep(Duration::from_millis(35));
-
-    enigo
-        .key(Key::Unicode('v'), Click)
-        .map_err(|e| format!("Error presionando V: {e}"))?;
-
-    if is_alt_pressed() {
-        let _ = enigo.key(Key::Alt, Press);
+    if shift_was_down {
+        let _ = enigo.key(Key::Shift, Release);
     }
 
-    enigo
-        .key(Key::Control, Release)
-        .map_err(|e| format!("Error soltando Ctrl: {e}"))?;
+    if alt_was_down || shift_was_down {
+        std::thread::sleep(Duration::from_millis(8));
+    }
 
-    println!(
-        "[ClipStack] Cambio en vivo -> #{} ({})",
-        index + 1,
-        clip.to_dto().text_preview
-    );
-
-    Ok(())
-}
-
-pub fn paste_slot_direct(slot: usize, store: &Arc<ClipboardStore>) -> Result<(), String> {
-    let Some(clip) = store.get_by_slot(slot) else {
-        return Ok(());
-    };
-
-    write_clip_to_clipboard(&clip, store)?;
-
-    let mut enigo = Enigo::new(&Settings::default())
-        .map_err(|e| format!("No se pudo iniciar simulador de teclado: {e}"))?;
-
-    let alt_was_down = is_alt_pressed();
-
-    enigo
-        .key(Key::Control, Press)
-        .map_err(|e| format!("Error presionando Ctrl: {e}"))?;
-
-    if alt_was_down {
-        let _ = enigo.key(Key::Alt, Release);
+    if should_undo {
+        enigo
+            .key(Key::Unicode('z'), Click)
+            .map_err(|e| format!("Error presionando Z: {e}"))?;
+        std::thread::sleep(Duration::from_millis(100));
     }
 
     enigo
@@ -172,16 +175,27 @@ pub fn paste_slot_direct(slot: usize, store: &Arc<ClipboardStore>) -> Result<(),
     if is_alt_pressed() {
         let _ = enigo.key(Key::Alt, Press);
     }
+    if is_shift_pressed() {
+        let _ = enigo.key(Key::Shift, Press);
+    }
 
     enigo
         .key(Key::Control, Release)
         .map_err(|e| format!("Error soltando Ctrl: {e}"))?;
 
-    println!(
-        "[ClipStack] Pegado directo #{} ({})",
-        slot,
-        clip.to_dto().text_preview
-    );
+    if should_undo {
+        println!(
+            "[ClipStack] Cambio en vivo -> #{} ({})",
+            index + 1,
+            clip.to_dto().text_preview
+        );
+    } else {
+        println!(
+            "[ClipStack] Pegado seguro (sin Ctrl+Z por inactividad) -> #{} ({})",
+            index + 1,
+            clip.to_dto().text_preview
+        );
+    }
 
     Ok(())
 }

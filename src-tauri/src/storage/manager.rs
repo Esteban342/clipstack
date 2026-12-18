@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -119,11 +120,13 @@ pub struct ClipboardStoreInner {
     pub last_internal_text: Option<(String, Instant)>,
     pub last_internal_image: Option<(u32, u32, u64, Instant)>,
     pub suppress_existing_until: Option<Instant>,
+    pub last_activity_at: Option<Instant>,
     pub active_index: usize,
 }
 
 pub struct ClipboardStore {
     pub inner: Mutex<ClipboardStoreInner>,
+    pub paused: AtomicBool,
 }
 
 impl ClipboardStore {
@@ -136,8 +139,30 @@ impl ClipboardStore {
                 last_internal_text: None,
                 last_internal_image: None,
                 suppress_existing_until: None,
+                last_activity_at: None,
                 active_index: 0,
             }),
+            paused: AtomicBool::new(false),
+        }
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
+    }
+
+    pub fn toggle_paused(&self) -> bool {
+        let prev = self.paused.fetch_xor(true, Ordering::SeqCst);
+        !prev
+    }
+
+    pub fn clear_all(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.items.clear();
+            guard.active_index = 0;
+            guard.last_internal_text = None;
+            guard.last_internal_image = None;
+            guard.suppress_existing_until = None;
+            guard.last_activity_at = None;
         }
     }
 
@@ -220,6 +245,15 @@ impl ClipboardStore {
         }
     }
 
+    pub fn has_recent_activity(&self) -> bool {
+        match self.inner.lock() {
+            Ok(guard) => guard
+                .last_activity_at
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(60)),
+            Err(_) => false,
+        }
+    }
+
     pub fn add_text(&self, text: String) -> Option<ClipItemDto> {
         let mut guard = self.inner.lock().ok()?;
         let now = Instant::now();
@@ -271,6 +305,7 @@ impl ClipboardStore {
         let dto = clip.to_dto();
         guard.items.push_front(clip);
         guard.active_index = 0;
+        guard.last_activity_at = Some(now);
         guard.last_internal_text = None;
         guard.last_internal_image = None;
         guard.suppress_existing_until = None;
@@ -333,6 +368,7 @@ impl ClipboardStore {
         let dto = clip.to_dto();
         guard.items.push_front(clip);
         guard.active_index = 0;
+        guard.last_activity_at = Some(now);
         guard.last_internal_text = None;
         guard.last_internal_image = None;
         guard.suppress_existing_until = None;
@@ -355,6 +391,7 @@ impl ClipboardStore {
         let mut guard = self.inner.lock().ok()?;
         let pos = guard.items.iter().position(|item| item.id == id)?;
         guard.active_index = pos;
+        guard.last_activity_at = Some(Instant::now());
         guard.items.get(pos).cloned()
     }
 
@@ -368,17 +405,7 @@ impl ClipboardStore {
         let current = guard.active_index.min(len - 1) as isize;
         let next = (current + delta).rem_euclid(len as isize) as usize;
         guard.active_index = next;
+        guard.last_activity_at = Some(Instant::now());
         guard.items.get(next).cloned().map(|clip| (next, clip))
-    }
-
-    pub fn get_by_slot(&self, slot: usize) -> Option<StoredClip> {
-        if slot == 0 {
-            return None;
-        }
-        let mut guard = self.inner.lock().ok()?;
-        let idx = slot - 1;
-        let clip = guard.items.get(idx).cloned()?;
-        guard.active_index = idx;
-        Some(clip)
     }
 }
