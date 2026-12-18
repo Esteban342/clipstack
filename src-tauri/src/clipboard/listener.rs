@@ -1,4 +1,5 @@
 use crate::clipboard::cleaner::clean_text;
+use crate::clipboard::privacy::is_clipboard_private;
 use crate::storage::manager::{compute_rgb_fingerprint, ClipboardStore};
 use arboard::Clipboard;
 use base64::prelude::*;
@@ -8,6 +9,10 @@ use std::io::{self, Cursor};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
+
+const MAX_TEXT_BYTES: usize = 512 * 1024;
+const MAX_RAW_IMAGE_BYTES: usize = 36 * 1024 * 1024;
+const MAX_PNG_BYTES: usize = 10 * 1024 * 1024;
 
 struct ClipMonitorHandler {
     store: Arc<ClipboardStore>,
@@ -26,13 +31,19 @@ impl ClipMonitorHandler {
     }
 
     fn handle_change(&mut self) {
-        if self.store.should_ignore_change() {
+        if self.store.is_paused() || self.store.should_ignore_change() {
             return;
         }
 
         std::thread::sleep(Duration::from_millis(25));
 
         if self.store.should_ignore_change() {
+            return;
+        }
+
+        // Respetar privacidad de gestores de contraseñas y modo incógnito
+        if is_clipboard_private() {
+            println!("[ClipStack] Contenido privado ignorado (contraseña / incógnito)");
             return;
         }
 
@@ -45,6 +56,11 @@ impl ClipMonitorHandler {
         };
 
         if let Ok(raw_text) = clipboard.get_text() {
+            if raw_text.len() > MAX_TEXT_BYTES {
+                println!("[ClipStack] Texto ignorado por superar 512 KB");
+                return;
+            }
+
             let cleaned = clean_text(&raw_text);
             if !cleaned.is_empty() {
                 if self.store.is_internal_text(&cleaned) {
@@ -59,6 +75,14 @@ impl ClipMonitorHandler {
         }
 
         if let Ok(img) = clipboard.get_image() {
+            if img.bytes.len() > MAX_RAW_IMAGE_BYTES {
+                println!(
+                    "[ClipStack] Imagen ignorada por pesar demasiado ({}x{})",
+                    img.width, img.height
+                );
+                return;
+            }
+
             let width = img.width as u32;
             let height = img.height as u32;
             let fp = compute_rgb_fingerprint(width, height, &img.bytes);
@@ -75,6 +99,11 @@ impl ClipMonitorHandler {
                     .write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
                     .is_err()
                 {
+                    return;
+                }
+
+                if png_bytes.len() > MAX_PNG_BYTES {
+                    println!("[ClipStack] PNG ignorado por superar 10 MB");
                     return;
                 }
 
