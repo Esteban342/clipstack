@@ -1,11 +1,13 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createClipRow } from "./components/ClipCard";
 import {
+  deleteClip,
   fetchClips,
   onClipboardCleared,
   onClipboardUpdated,
   onPopupOpened,
   pasteClip,
+  togglePinClip,
 } from "./services/clipboardService";
 import { ClipStore, type FilterKind } from "./state/clipStore";
 import type { ClipItem } from "./types/clipboard";
@@ -20,11 +22,20 @@ const previewSpecsEl = document.getElementById("preview-specs") as HTMLElement;
 const counterEl = document.getElementById("counter") as HTMLElement;
 const searchInput = document.getElementById("search-input") as HTMLInputElement;
 const filterTabs = document.querySelectorAll<HTMLButtonElement>(".filter-tab");
+const contextMenuEl = document.getElementById("context-menu") as HTMLElement;
 
 let isHiding = false;
 
+function closeContextMenu(): void {
+  if (!contextMenuEl.hidden) {
+    contextMenuEl.hidden = true;
+    contextMenuEl.innerHTML = "";
+  }
+}
+
 function playOpenAnimation(): void {
   isHiding = false;
+  closeContextMenu();
   paletteEl.classList.remove("is-closing", "is-open");
   void paletteEl.offsetWidth;
   paletteEl.classList.add("is-open");
@@ -32,6 +43,7 @@ function playOpenAnimation(): void {
 
 function hideWithAnimation(): void {
   if (isHiding) return;
+  closeContextMenu();
   isHiding = true;
   paletteEl.classList.remove("is-open");
   paletteEl.classList.add("is-closing");
@@ -44,11 +56,88 @@ function hideWithAnimation(): void {
 
 async function handlePaste(item: ClipItem | null): Promise<void> {
   if (!item) return;
+  closeContextMenu();
   try {
     await pasteClip(item.id);
   } catch (err) {
     console.error("[ClipStack] Error al pegar:", err);
   }
+}
+
+async function handleTogglePin(item: ClipItem | null): Promise<void> {
+  if (!item) return;
+  closeContextMenu();
+  const updated = await togglePinClip(item.id);
+  store.setItems(updated);
+  store.selectById(item.id);
+  renderList(true);
+}
+
+async function handleDelete(item: ClipItem | null): Promise<void> {
+  if (!item) return;
+  closeContextMenu();
+  const updated = await deleteClip(item.id);
+  store.setItems(updated);
+  renderList(true);
+}
+
+function openContextMenu(item: ClipItem, clientX: number, clientY: number): void {
+  contextMenuEl.innerHTML = "";
+
+  const makeItem = (
+    label: string,
+    hint: string,
+    onClick: () => void,
+    danger = false
+  ): HTMLButtonElement => {
+    const btn = document.createElement("button");
+    btn.className = danger ? "ctx-item ctx-danger" : "ctx-item";
+    const spanLabel = document.createElement("span");
+    spanLabel.textContent = label;
+    const kbd = document.createElement("kbd");
+    kbd.textContent = hint;
+    btn.append(spanLabel, kbd);
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      onClick();
+    });
+    return btn;
+  };
+
+  const pasteBtn = makeItem("Pegar ahora", "↵", () => {
+    void handlePaste(item);
+  });
+
+  const pinBtn = makeItem(
+    item.pinned ? "Desfijar" : "Fijar arriba",
+    "P",
+    () => {
+      void handleTogglePin(item);
+    }
+  );
+
+  const sep = document.createElement("div");
+  sep.className = "ctx-sep";
+
+  const delBtn = makeItem(
+    "Eliminar",
+    "Supr",
+    () => {
+      void handleDelete(item);
+    },
+    true
+  );
+
+  contextMenuEl.append(pasteBtn, pinBtn, sep, delBtn);
+  contextMenuEl.hidden = false;
+
+  const menuW = contextMenuEl.offsetWidth || 180;
+  const menuH = contextMenuEl.offsetHeight || 120;
+  const maxX = window.innerWidth - menuW - 8;
+  const maxY = window.innerHeight - menuH - 8;
+
+  contextMenuEl.style.left = `${Math.max(8, Math.min(clientX, maxX))}px`;
+  contextMenuEl.style.top = `${Math.max(8, Math.min(clientY, maxY))}px`;
 }
 
 function looksLikeCode(text: string): boolean {
@@ -74,6 +163,9 @@ function renderPreview(item: ClipItem | null): void {
   wrap.style.flex = "1";
   wrap.style.minHeight = "0";
 
+  const spec = document.createElement("span");
+  spec.className = "spec-pill";
+
   if (item.kind === "image" && item.thumbnail_base64) {
     const box = document.createElement("div");
     box.className = "preview-image-box";
@@ -85,15 +177,8 @@ function renderPreview(item: ClipItem | null): void {
     box.appendChild(img);
     wrap.appendChild(box);
 
-    const spec = document.createElement("span");
-    spec.className = "spec-pill";
     spec.textContent =
-      item.width && item.height ? `PNG · ${item.width}×${item.height} px` : "Imagen PNG";
-
-    const idInfo = document.createElement("span");
-    idInfo.textContent = `#${item.id}`;
-
-    previewSpecsEl.append(spec, idInfo);
+      item.width && item.height ? `PNG · ${item.width}×${item.height}` : "PNG";
   } else {
     const isCode = looksLikeCode(item.full_text);
     const textDiv = document.createElement("div");
@@ -101,17 +186,30 @@ function renderPreview(item: ClipItem | null): void {
     textDiv.textContent = item.full_text;
     wrap.appendChild(textDiv);
 
-    const linesCount = item.full_text.split("\n").length;
-    const spec = document.createElement("span");
-    spec.className = "spec-pill";
-    spec.textContent = `${isCode ? "Código" : "Texto limpio"} · ${item.full_text.length} chars`;
-
-    const linesInfo = document.createElement("span");
-    linesInfo.textContent = `${linesCount} ${linesCount === 1 ? "línea" : "líneas"}`;
-
-    previewSpecsEl.append(spec, linesInfo);
+    spec.textContent = `${isCode ? "Código" : "Texto"} · ${item.full_text.length}c`;
   }
 
+  const actions = document.createElement("div");
+  actions.className = "preview-actions";
+
+  const pinBtn = document.createElement("button");
+  pinBtn.className = item.pinned ? "spec-btn is-pinned" : "spec-btn";
+  pinBtn.title = item.pinned ? "Desfijar (P)" : "Fijar arriba (P)";
+  pinBtn.textContent = item.pinned ? "Fijado" : "Fijar";
+  pinBtn.addEventListener("click", () => {
+    void handleTogglePin(item);
+  });
+
+  const delBtn = document.createElement("button");
+  delBtn.className = "spec-btn danger";
+  delBtn.title = "Eliminar (Supr)";
+  delBtn.textContent = "Borrar";
+  delBtn.addEventListener("click", () => {
+    void handleDelete(item);
+  });
+
+  actions.append(pinBtn, delBtn);
+  previewSpecsEl.append(spec, actions);
   previewStageEl.appendChild(wrap);
 }
 
@@ -170,6 +268,11 @@ function renderList(shouldScroll = false): void {
           store.setSelectedIndex(hoveredIndex);
           updateRailAndPreview(filtered, false);
         }
+      },
+      (ctxItem, ctxIndex, event) => {
+        store.setSelectedIndex(ctxIndex);
+        updateRailAndPreview(filtered, false);
+        openContextMenu(ctxItem, event.clientX, event.clientY);
       }
     );
     rowsEl.appendChild(row);
@@ -179,12 +282,14 @@ function renderList(shouldScroll = false): void {
 }
 
 searchInput.addEventListener("input", () => {
+  closeContextMenu();
   store.setSearchQuery(searchInput.value);
   renderList(true);
 });
 
 filterTabs.forEach((tab) => {
   tab.addEventListener("click", () => {
+    closeContextMenu();
     filterTabs.forEach((t) => t.classList.remove("active"));
     tab.classList.add("active");
     const nextFilter = (tab.dataset.filter as FilterKind) ?? "all";
@@ -198,6 +303,7 @@ listPaneEl.addEventListener(
   "wheel",
   (event: WheelEvent) => {
     event.preventDefault();
+    closeContextMenu();
     const now = Date.now();
     if (now - lastWheelAt < 40 || Math.abs(event.deltaY) < 8) return;
     lastWheelAt = now;
@@ -212,17 +318,27 @@ listPaneEl.addEventListener(
   { passive: false }
 );
 
+window.addEventListener("click", () => {
+  closeContextMenu();
+});
+
+window.addEventListener("contextmenu", (event) => {
+  event.preventDefault();
+});
+
 window.addEventListener("keydown", (event: KeyboardEvent) => {
   const typingInSearch = document.activeElement === searchInput;
 
   if (event.key === "/" && !typingInSearch) {
     event.preventDefault();
+    closeContextMenu();
     searchInput.focus();
     return;
   }
 
   if (event.key === "ArrowDown") {
     event.preventDefault();
+    closeContextMenu();
     const filtered = store.getFilteredItems();
     if (filtered.length === 0) return;
     store.moveSelection(1);
@@ -232,6 +348,7 @@ window.addEventListener("keydown", (event: KeyboardEvent) => {
 
   if (event.key === "ArrowUp") {
     event.preventDefault();
+    closeContextMenu();
     const filtered = store.getFilteredItems();
     if (filtered.length === 0) return;
     store.moveSelection(-1);
@@ -247,7 +364,9 @@ window.addEventListener("keydown", (event: KeyboardEvent) => {
 
   if (event.key === "Escape") {
     event.preventDefault();
-    if (typingInSearch && searchInput.value) {
+    if (!contextMenuEl.hidden) {
+      closeContextMenu();
+    } else if (typingInSearch && searchInput.value) {
       searchInput.value = "";
       store.setSearchQuery("");
       searchInput.blur();
@@ -255,6 +374,18 @@ window.addEventListener("keydown", (event: KeyboardEvent) => {
     } else {
       hideWithAnimation();
     }
+    return;
+  }
+
+  if (!typingInSearch && event.key === "Delete") {
+    event.preventDefault();
+    void handleDelete(store.getSelectedItem());
+    return;
+  }
+
+  if (!typingInSearch && event.key.toLowerCase() === "p") {
+    event.preventDefault();
+    void handleTogglePin(store.getSelectedItem());
     return;
   }
 
@@ -270,8 +401,9 @@ async function init(): Promise<void> {
   store.setItems(initialClips);
   renderList();
 
-  await onClipboardUpdated((item) => {
-    store.prependItem(item);
+  await onClipboardUpdated(async () => {
+    const latest = await fetchClips();
+    store.setItems(latest);
     renderList();
   });
 
@@ -284,16 +416,15 @@ async function init(): Promise<void> {
     filterTabs.forEach((t) =>
       t.classList.toggle("active", t.dataset.filter === "all")
     );
-
-    await onClipboardCleared(() => {
-    store.setItems([]);
-    renderList();
-  });
-  
     store.setItems(latest);
     store.resetSelection();
     renderList(true);
     playOpenAnimation();
+  });
+
+  await onClipboardCleared(() => {
+    store.setItems([]);
+    renderList();
   });
 }
 

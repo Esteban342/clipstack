@@ -2,8 +2,6 @@ import type { ClipItem, ClipKind } from "../types/clipboard";
 
 export type FilterKind = "all" | ClipKind;
 
-const MAX_ITEMS = 20;
-
 export class ClipStore {
   private items: ClipItem[] = [];
   private filter: FilterKind = "all";
@@ -13,14 +11,6 @@ export class ClipStore {
   setItems(items: ClipItem[]): void {
     this.items = items;
     this.clampSelection();
-  }
-
-  prependItem(item: ClipItem): void {
-    this.items = [
-      item,
-      ...this.items.filter((existing) => existing.id !== item.id),
-    ].slice(0, MAX_ITEMS);
-    this.selectedIndex = 0;
   }
 
   setFilter(filter: FilterKind): void {
@@ -63,6 +53,15 @@ export class ClipStore {
       this.selectedIndex = 0;
     } else {
       this.selectedIndex = index;
+    }
+  }
+
+  selectById(id: number): void {
+    const idx = this.getFilteredItems().findIndex((item) => item.id === id);
+    if (idx !== -1) {
+      this.selectedIndex = idx;
+    } else {
+      this.clampSelection();
     }
   }
 

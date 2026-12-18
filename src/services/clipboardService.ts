@@ -10,6 +10,14 @@ export async function pasteClip(id: number): Promise<void> {
   return invoke<void>("paste_clip", { id });
 }
 
+export async function togglePinClip(id: number): Promise<ClipItem[]> {
+  return invoke<ClipItem[]>("toggle_pin_clip", { id });
+}
+
+export async function deleteClip(id: number): Promise<ClipItem[]> {
+  return invoke<ClipItem[]>("delete_clip", { id });
+}
+
 export function onClipboardUpdated(
   callback: (item: ClipItem) => void
 ): Promise<UnlistenFn> {

@@ -16,3 +16,13 @@ pub fn paste_clip(
 ) -> Result<(), String> {
     paste_clip_by_id(id, store.inner(), &window)
 }
+
+#[tauri::command]
+pub fn toggle_pin_clip(id: u64, store: State<'_, Arc<ClipboardStore>>) -> Vec<ClipItemDto> {
+    store.toggle_pin(id)
+}
+
+#[tauri::command]
+pub fn delete_clip(id: u64, store: State<'_, Arc<ClipboardStore>>) -> Vec<ClipItemDto> {
+    store.delete_by_id(id)
+}
