@@ -1,21 +1,100 @@
+use crate::input::paster::{paste_slot_direct, swap_live_clip};
+use crate::storage::manager::ClipboardStore;
+use std::sync::Arc;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
-use tauri_plugin_global_shortcut::{Code, Modifiers, ShortcutState};
+use tauri_plugin_global_shortcut::{
+    Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState,
+};
 
 pub fn register_global_shortcuts(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     app.plugin(
         tauri_plugin_global_shortcut::Builder::new()
-            .with_shortcuts(["alt+v"])?
             .with_handler(|app_handle, shortcut, event| {
-                if event.state == ShortcutState::Pressed
-                    && shortcut.matches(Modifiers::ALT, Code::KeyV)
-                {
+                if event.state != ShortcutState::Pressed {
+                    return;
+                }
+
+                if shortcut.matches(Modifiers::ALT, Code::KeyV) {
                     toggle_popup(app_handle);
+                    return;
+                }
+
+                let delta = if shortcut.matches(Modifiers::ALT, Code::ArrowDown) {
+                    Some(1)
+                } else if shortcut.matches(Modifiers::ALT, Code::ArrowUp) {
+                    Some(-1)
+                } else {
+                    None
+                };
+
+                if let Some(step) = delta {
+                    let handle = app_handle.clone();
+                    std::thread::spawn(move || {
+                        ensure_popup_hidden(&handle);
+                        let store = Arc::clone(handle.state::<Arc<ClipboardStore>>().inner());
+                        if let Err(err) = swap_live_clip(step, &store) {
+                            eprintln!("[ClipStack] Error al cambiar en vivo: {err}");
+                        }
+                    });
+                    return;
+                }
+
+                let slot = if shortcut.matches(Modifiers::ALT, Code::Digit1) {
+                    Some(1)
+                } else if shortcut.matches(Modifiers::ALT, Code::Digit2) {
+                    Some(2)
+                } else if shortcut.matches(Modifiers::ALT, Code::Digit3) {
+                    Some(3)
+                } else if shortcut.matches(Modifiers::ALT, Code::Digit4) {
+                    Some(4)
+                } else if shortcut.matches(Modifiers::ALT, Code::Digit5) {
+                    Some(5)
+                } else {
+                    None
+                };
+
+                if let Some(slot_num) = slot {
+                    let handle = app_handle.clone();
+                    std::thread::spawn(move || {
+                        ensure_popup_hidden(&handle);
+                        let store = Arc::clone(handle.state::<Arc<ClipboardStore>>().inner());
+                        if let Err(err) = paste_slot_direct(slot_num, &store) {
+                            eprintln!("[ClipStack] Error en pegado directo: {err}");
+                        }
+                    });
                 }
             })
             .build(),
     )?;
 
+    let shortcuts = [
+        ("Alt+V", Shortcut::new(Some(Modifiers::ALT), Code::KeyV)),
+        ("Alt+Abajo", Shortcut::new(Some(Modifiers::ALT), Code::ArrowDown)),
+        ("Alt+Arriba", Shortcut::new(Some(Modifiers::ALT), Code::ArrowUp)),
+        ("Alt+1", Shortcut::new(Some(Modifiers::ALT), Code::Digit1)),
+        ("Alt+2", Shortcut::new(Some(Modifiers::ALT), Code::Digit2)),
+        ("Alt+3", Shortcut::new(Some(Modifiers::ALT), Code::Digit3)),
+        ("Alt+4", Shortcut::new(Some(Modifiers::ALT), Code::Digit4)),
+        ("Alt+5", Shortcut::new(Some(Modifiers::ALT), Code::Digit5)),
+    ];
+
+    for (label, shortcut) in shortcuts {
+        if let Err(err) = app.global_shortcut().register(shortcut) {
+            eprintln!("[ClipStack] No se pudo registrar {label}: {err}");
+        }
+    }
+
     Ok(())
+}
+
+fn ensure_popup_hidden(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        if window.is_visible().unwrap_or(false) {
+            let _ = window.hide();
+            std::thread::sleep(Duration::from_millis(60));
+        }
+    }
 }
 
 pub fn toggle_popup(app: &AppHandle) {
@@ -45,7 +124,6 @@ fn position_near_cursor(window: &WebviewWindow) {
     let mut target_x = cursor.x as i32 + 12;
     let mut target_y = cursor.y as i32 + 12;
 
-    // Evitar que la ventana quede cortada en los bordes de la pantalla
     if let Ok(monitors) = window.available_monitors() {
         if let Some(monitor) = monitors.into_iter().find(|m| {
             let pos = m.position();
