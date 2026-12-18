@@ -1,5 +1,5 @@
 use crate::clipboard::cleaner::clean_text;
-use crate::storage::manager::ClipboardStore;
+use crate::storage::manager::{compute_rgb_fingerprint, ClipboardStore};
 use arboard::Clipboard;
 use base64::prelude::*;
 use clipboard_master::{CallbackResult, ClipboardHandler, Master};
@@ -30,7 +30,6 @@ impl ClipMonitorHandler {
             return;
         }
 
-        // Pequeña pausa (25 ms) para evitar que Windows o Chrome sigan bloqueando el portapapeles
         std::thread::sleep(Duration::from_millis(25));
 
         if self.store.should_ignore_change() {
@@ -45,10 +44,12 @@ impl ClipMonitorHandler {
             return;
         };
 
-        // 1. Intentar leer texto plano (ya viene sin fondos/colores HTML)
         if let Ok(raw_text) = clipboard.get_text() {
             let cleaned = clean_text(&raw_text);
             if !cleaned.is_empty() {
+                if self.store.is_internal_text(&cleaned) {
+                    return;
+                }
                 if let Some(dto) = self.store.add_text(cleaned) {
                     println!("[ClipStack] Texto guardado (id={}): {}", dto.id, dto.text_preview);
                     let _ = self.app_handle.emit("clipboard-updated", dto);
@@ -57,15 +58,18 @@ impl ClipMonitorHandler {
             }
         }
 
-        // 2. Si no hubo texto, intentar leer imagen (capturas o "Copiar imagen")
         if let Ok(img) = clipboard.get_image() {
             let width = img.width as u32;
             let height = img.height as u32;
+            let fp = compute_rgb_fingerprint(width, height, &img.bytes);
+
+            if self.store.is_internal_image(width, height, fp) {
+                return;
+            }
 
             if let Some(rgba) = RgbaImage::from_raw(width, height, img.bytes.into_owned()) {
                 let dyn_img = DynamicImage::ImageRgba8(rgba);
 
-                // Comprimir imagen completa a PNG para ahorrar RAM
                 let mut png_bytes = Vec::new();
                 if dyn_img
                     .write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
@@ -74,7 +78,6 @@ impl ClipMonitorHandler {
                     return;
                 }
 
-                // Crear miniatura ligera (máx 480x360) para mostrar en la interfaz HTML
                 let thumb = dyn_img.thumbnail(480, 360);
                 let mut thumb_bytes = Vec::new();
                 if thumb

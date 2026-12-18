@@ -5,6 +5,42 @@ use std::time::{Duration, Instant};
 
 const MAX_ITEMS: usize = 20;
 
+/// Calcula una huella rápida de píxeles RGB para reconocer imágenes internas al instante
+pub fn compute_rgb_fingerprint(width: u32, height: u32, rgba: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let mix = |h: &mut u64, byte: u8| {
+        *h ^= byte as u64;
+        *h = h.wrapping_mul(0x100000001b3);
+    };
+
+    for b in width.to_le_bytes() {
+        mix(&mut hash, b);
+    }
+    for b in height.to_le_bytes() {
+        mix(&mut hash, b);
+    }
+
+    let pixel_count = rgba.len() / 4;
+    if pixel_count == 0 {
+        return hash;
+    }
+
+    let step = (pixel_count / 1024).max(1);
+    for idx in (0..pixel_count).step_by(step) {
+        let base = idx * 4;
+        if base + 3 < rgba.len() {
+            if rgba[base + 3] > 0 {
+                mix(&mut hash, rgba[base]);
+                mix(&mut hash, rgba[base + 1]);
+                mix(&mut hash, rgba[base + 2]);
+            } else {
+                mix(&mut hash, 0);
+            }
+        }
+    }
+    hash
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum ClipKind {
@@ -80,6 +116,9 @@ pub struct ClipboardStoreInner {
     pub items: VecDeque<StoredClip>,
     pub next_id: u64,
     pub ignore_until: Option<Instant>,
+    pub last_internal_text: Option<(String, Instant)>,
+    pub last_internal_image: Option<(u32, u32, u64, Instant)>,
+    pub suppress_existing_until: Option<Instant>,
     pub active_index: usize,
 }
 
@@ -94,6 +133,9 @@ impl ClipboardStore {
                 items: VecDeque::with_capacity(MAX_ITEMS),
                 next_id: 1,
                 ignore_until: None,
+                last_internal_text: None,
+                last_internal_image: None,
+                suppress_existing_until: None,
                 active_index: 0,
             }),
         }
@@ -106,6 +148,24 @@ impl ClipboardStore {
             } else {
                 guard.ignore_until = Some(Instant::now() + duration);
             }
+        }
+    }
+
+    pub fn mark_internal_text(&self, text: &str) {
+        if let Ok(mut guard) = self.inner.lock() {
+            let now = Instant::now();
+            guard.ignore_until = Some(now + Duration::from_millis(1200));
+            guard.last_internal_text = Some((text.to_string(), now + Duration::from_secs(8)));
+            guard.suppress_existing_until = Some(now + Duration::from_secs(8));
+        }
+    }
+
+    pub fn mark_internal_image(&self, width: u32, height: u32, fp: u64) {
+        if let Ok(mut guard) = self.inner.lock() {
+            let now = Instant::now();
+            guard.ignore_until = Some(now + Duration::from_millis(1200));
+            guard.last_internal_image = Some((width, height, fp, now + Duration::from_secs(8)));
+            guard.suppress_existing_until = Some(now + Duration::from_secs(8));
         }
     }
 
@@ -124,11 +184,48 @@ impl ClipboardStore {
         }
     }
 
+    pub fn is_internal_text(&self, text: &str) -> bool {
+        match self.inner.lock() {
+            Ok(mut guard) => {
+                let expired = match &guard.last_internal_text {
+                    Some((saved, until)) => {
+                        if Instant::now() < *until {
+                            return saved == text;
+                        }
+                        true
+                    }
+                    None => false,
+                };
+                if expired {
+                    guard.last_internal_text = None;
+                }
+                false
+            }
+            Err(_) => false,
+        }
+    }
+
+    pub fn is_internal_image(&self, width: u32, height: u32, fp: u64) -> bool {
+        match self.inner.lock() {
+            Ok(mut guard) => {
+                if let Some((w, h, f, until)) = guard.last_internal_image {
+                    if Instant::now() < until {
+                        return w == width && h == height && f == fp;
+                    }
+                    guard.last_internal_image = None;
+                }
+                false
+            }
+            Err(_) => false,
+        }
+    }
+
     pub fn add_text(&self, text: String) -> Option<ClipItemDto> {
         let mut guard = self.inner.lock().ok()?;
+        let now = Instant::now();
 
         if let Some(until) = guard.ignore_until {
-            if Instant::now() < until {
+            if now < until {
                 return None;
             }
             guard.ignore_until = None;
@@ -136,6 +233,20 @@ impl ClipboardStore {
 
         if text.trim().is_empty() {
             return None;
+        }
+
+        if let Some(until) = guard.suppress_existing_until {
+            if now < until {
+                if guard
+                    .items
+                    .iter()
+                    .any(|item| item.kind == ClipKind::Text && item.text.as_deref() == Some(&text))
+                {
+                    return None;
+                }
+            } else {
+                guard.suppress_existing_until = None;
+            }
         }
 
         if let Some(first) = guard.items.front() {
@@ -160,6 +271,9 @@ impl ClipboardStore {
         let dto = clip.to_dto();
         guard.items.push_front(clip);
         guard.active_index = 0;
+        guard.last_internal_text = None;
+        guard.last_internal_image = None;
+        guard.suppress_existing_until = None;
 
         if guard.items.len() > MAX_ITEMS {
             guard.items.pop_back();
@@ -176,12 +290,25 @@ impl ClipboardStore {
         height: u32,
     ) -> Option<ClipItemDto> {
         let mut guard = self.inner.lock().ok()?;
+        let now = Instant::now();
 
         if let Some(until) = guard.ignore_until {
-            if Instant::now() < until {
+            if now < until {
                 return None;
             }
             guard.ignore_until = None;
+        }
+
+        if let Some(until) = guard.suppress_existing_until {
+            if now < until {
+                if guard.items.iter().any(|item| {
+                    item.kind == ClipKind::Image && item.image_png.as_deref() == Some(&image_png)
+                }) {
+                    return None;
+                }
+            } else {
+                guard.suppress_existing_until = None;
+            }
         }
 
         if let Some(first) = guard.items.front() {
@@ -206,6 +333,9 @@ impl ClipboardStore {
         let dto = clip.to_dto();
         guard.items.push_front(clip);
         guard.active_index = 0;
+        guard.last_internal_text = None;
+        guard.last_internal_image = None;
+        guard.suppress_existing_until = None;
 
         if guard.items.len() > MAX_ITEMS {
             guard.items.pop_back();
