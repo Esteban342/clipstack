@@ -1,4 +1,6 @@
 use crate::clipboard::cleaner::clean_text;
+use crate::clipboard::context::build_image_context;
+use crate::clipboard::ocr::extract_text_from_png;
 use crate::clipboard::privacy::is_clipboard_private;
 use crate::storage::manager::{compute_rgb_fingerprint, ClipboardStore};
 use arboard::Clipboard;
@@ -37,11 +39,10 @@ impl ClipMonitorHandler {
 
         std::thread::sleep(Duration::from_millis(25));
 
-        if self.store.should_ignore_change() {
+        if self.store.is_paused() || self.store.should_ignore_change() {
             return;
         }
 
-        // Respetar privacidad de gestores de contraseñas y modo incógnito
         if is_clipboard_private() {
             println!("[ClipStack] Contenido privado ignorado (contraseña / incógnito)");
             return;
@@ -118,10 +119,35 @@ impl ClipMonitorHandler {
 
                 let b64 = BASE64_STANDARD.encode(&thumb_bytes);
                 let thumbnail_base64 = format!("data:image/png;base64,{b64}");
+                let png_for_ocr = png_bytes.clone();
+                let source_title = build_image_context();
 
-                if let Some(dto) = self.store.add_image(png_bytes, thumbnail_base64, width, height) {
-                    println!("[ClipStack] Imagen guardada (id={}): {}x{}", dto.id, width, height);
+                if let Some(dto) =
+                    self.store
+                        .add_image(png_bytes, thumbnail_base64, width, height, source_title)
+                {
+                    println!(
+                        "[ClipStack] Imagen guardada (id={}): {} ({}x{})",
+                        dto.id, dto.text_preview, width, height
+                    );
+                    let clip_id = dto.id;
                     let _ = self.app_handle.emit("clipboard-updated", dto);
+
+                    // Correr OCR en segundo plano para no congelar el portapapeles
+                    let store_ocr = Arc::clone(&self.store);
+                    let handle_ocr = self.app_handle.clone();
+                    std::thread::spawn(move || {
+                        if let Some(ocr_text) = extract_text_from_png(&png_for_ocr) {
+                            if let Some(updated_dto) = store_ocr.set_ocr_text(clip_id, ocr_text) {
+                                println!(
+                                    "[ClipStack] OCR detectado (id={}): {} caracteres",
+                                    clip_id,
+                                    updated_dto.ocr_text.as_deref().map_or(0, str::len)
+                                );
+                                let _ = handle_ocr.emit("clipboard-updated", updated_dto);
+                            }
+                        }
+                    });
                 }
             }
         }

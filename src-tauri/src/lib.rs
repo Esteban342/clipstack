@@ -54,7 +54,9 @@ pub fn run() {
             commands::get_clips,
             commands::paste_clip,
             commands::toggle_pin_clip,
-            commands::delete_clip
+            commands::delete_clip,
+            commands::rename_clip,
+            commands::copy_ocr_text
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

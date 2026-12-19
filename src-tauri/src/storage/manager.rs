@@ -54,6 +54,9 @@ pub struct StoredClip {
     pub id: u64,
     pub kind: ClipKind,
     pub pinned: bool,
+    pub source_title: Option<String>,
+    pub custom_label: Option<String>,
+    pub ocr_text: Option<String>,
     pub text: Option<String>,
     pub image_png: Option<Vec<u8>>,
     pub thumbnail_base64: Option<String>,
@@ -66,6 +69,8 @@ pub struct ClipItemDto {
     pub id: u64,
     pub kind: ClipKind,
     pub pinned: bool,
+    pub source_title: Option<String>,
+    pub ocr_text: Option<String>,
     pub text_preview: String,
     pub full_text: String,
     pub thumbnail_base64: Option<String>,
@@ -77,12 +82,17 @@ impl StoredClip {
     pub fn to_dto(&self) -> ClipItemDto {
         let (text_preview, full_text) = match &self.text {
             Some(t) => {
-                let single_line = t.trim().replace("\r\n", " ").replace('\n', " ");
-                let preview = if single_line.chars().count() > 100 {
-                    let cut: String = single_line.chars().take(100).collect();
-                    format!("{cut}...")
-                } else {
-                    single_line
+                let preview = match &self.custom_label {
+                    Some(label) if !label.trim().is_empty() => label.clone(),
+                    _ => {
+                        let single_line = t.trim().replace("\r\n", " ").replace('\n', " ");
+                        if single_line.chars().count() > 100 {
+                            let cut: String = single_line.chars().take(100).collect();
+                            format!("{cut}...")
+                        } else {
+                            single_line
+                        }
+                    }
                 };
 
                 let full = if t.chars().count() > 6000 {
@@ -95,9 +105,37 @@ impl StoredClip {
                 (preview, full)
             }
             None => {
-                let label = match (self.width, self.height) {
-                    (Some(w), Some(h)) => format!("Imagen {w}×{h}"),
-                    _ => String::from("Imagen"),
+                let ocr_summary = self.ocr_text.as_deref().and_then(|txt| {
+                    let single = txt.trim().replace("\r\n", " ").replace('\n', " ");
+                    if single.chars().count() < 4 {
+                        return None;
+                    }
+                    if single.chars().count() > 75 {
+                        let cut: String = single.chars().take(75).collect();
+                        Some(format!("{cut}..."))
+                    } else {
+                        Some(single)
+                    }
+                });
+
+                let is_generic_source = matches!(
+                    self.source_title.as_deref(),
+                    None | Some("Captura de pantalla") | Some("")
+                );
+
+                let label = if let Some(custom) = &self.custom_label {
+                    custom.clone()
+                } else if let (true, Some(ocr)) = (is_generic_source, ocr_summary.as_ref()) {
+                    ocr.clone()
+                } else if let Some(title) = &self.source_title {
+                    title.clone()
+                } else if let Some(ocr) = ocr_summary {
+                    ocr
+                } else {
+                    match (self.width, self.height) {
+                        (Some(w), Some(h)) => format!("Imagen {w}×{h}"),
+                        _ => String::from("Imagen"),
+                    }
                 };
                 (label, String::new())
             }
@@ -107,6 +145,8 @@ impl StoredClip {
             id: self.id,
             kind: self.kind.clone(),
             pinned: self.pinned,
+            source_title: self.source_title.clone(),
+            ocr_text: self.ocr_text.clone(),
             text_preview,
             full_text,
             thumbnail_base64: self.thumbnail_base64.clone(),
@@ -158,7 +198,6 @@ impl ClipboardStore {
         !prev
     }
 
-    /// Vacía todo el historial excepto los elementos fijados
     pub fn clear_all(&self) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.items.retain(|c| c.pinned);
@@ -308,6 +347,9 @@ impl ClipboardStore {
             id,
             kind: ClipKind::Text,
             pinned: false,
+            source_title: None,
+            custom_label: None,
+            ocr_text: None,
             text: Some(text),
             image_png: None,
             thumbnail_base64: None,
@@ -340,6 +382,7 @@ impl ClipboardStore {
         thumbnail_base64: String,
         width: u32,
         height: u32,
+        source_title: Option<String>,
     ) -> Option<ClipItemDto> {
         let mut guard = self.inner.lock().ok()?;
         let now = Instant::now();
@@ -385,6 +428,9 @@ impl ClipboardStore {
             id,
             kind: ClipKind::Image,
             pinned: false,
+            source_title,
+            custom_label: None,
+            ocr_text: None,
             text: None,
             image_png: Some(image_png),
             thumbnail_base64: Some(thumbnail_base64),
@@ -440,7 +486,6 @@ impl ClipboardStore {
         guard.items.get(next).cloned().map(|clip| (next, clip))
     }
 
-    /// Fija o desfija un elemento y mantiene los fijados arriba del todo
     pub fn toggle_pin(&self, id: u64) -> Vec<ClipItemDto> {
         if let Ok(mut guard) = self.inner.lock() {
             if let Some(pos) = guard.items.iter().position(|item| item.id == id) {
@@ -463,7 +508,6 @@ impl ClipboardStore {
         Vec::new()
     }
 
-    /// Elimina un único elemento por su ID
     pub fn delete_by_id(&self, id: u64) -> Vec<ClipItemDto> {
         if let Ok(mut guard) = self.inner.lock() {
             if let Some(pos) = guard.items.iter().position(|item| item.id == id) {
@@ -477,5 +521,28 @@ impl ClipboardStore {
             return guard.items.iter().map(|item| item.to_dto()).collect();
         }
         Vec::new()
+    }
+
+    pub fn rename_by_id(&self, id: u64, new_title: String) -> Vec<ClipItemDto> {
+        if let Ok(mut guard) = self.inner.lock() {
+            if let Some(clip) = guard.items.iter_mut().find(|item| item.id == id) {
+                let trimmed = new_title.trim().to_string();
+                clip.custom_label = if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed)
+                };
+            }
+            return guard.items.iter().map(|item| item.to_dto()).collect();
+        }
+        Vec::new()
+    }
+
+    /// Guarda el texto extraído por OCR para una imagen ya almacenada
+    pub fn set_ocr_text(&self, id: u64, ocr_text: String) -> Option<ClipItemDto> {
+        let mut guard = self.inner.lock().ok()?;
+        let clip = guard.items.iter_mut().find(|item| item.id == id)?;
+        clip.ocr_text = Some(ocr_text);
+        Some(clip.to_dto())
     }
 }

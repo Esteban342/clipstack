@@ -18,6 +18,17 @@ export async function deleteClip(id: number): Promise<ClipItem[]> {
   return invoke<ClipItem[]>("delete_clip", { id });
 }
 
+export async function renameClip(
+  id: number,
+  title: string
+): Promise<ClipItem[]> {
+  return invoke<ClipItem[]>("rename_clip", { id, title });
+}
+
+export async function copyOcrText(id: number): Promise<void> {
+  return invoke<void>("copy_ocr_text", { id });
+}
+
 export function onClipboardUpdated(
   callback: (item: ClipItem) => void
 ): Promise<UnlistenFn> {

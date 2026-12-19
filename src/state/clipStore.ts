@@ -2,6 +2,13 @@ import type { ClipItem, ClipKind } from "../types/clipboard";
 
 export type FilterKind = "all" | ClipKind;
 
+function normalizeForSearch(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
 export class ClipStore {
   private items: ClipItem[] = [];
   private filter: FilterKind = "all";
@@ -19,7 +26,7 @@ export class ClipStore {
   }
 
   setSearchQuery(query: string): void {
-    this.searchQuery = query.trim().toLowerCase();
+    this.searchQuery = query.trim();
     this.selectedIndex = 0;
   }
 
@@ -28,12 +35,25 @@ export class ClipStore {
   }
 
   getFilteredItems(): ClipItem[] {
+    const words = normalizeForSearch(this.searchQuery)
+      .split(/\s+/)
+      .filter(Boolean);
+
     return this.items.filter((item) => {
       if (this.filter !== "all" && item.kind !== this.filter) return false;
-      if (!this.searchQuery) return true;
-      const target =
-        item.kind === "text" ? item.full_text : item.text_preview;
-      return target.toLowerCase().includes(this.searchQuery);
+      if (words.length === 0) return true;
+
+      const dims =
+        item.width && item.height
+          ? `${item.width}x${item.height} ${item.width}×${item.height}`
+          : "";
+      const haystack = normalizeForSearch(
+        `${item.text_preview} ${item.source_title ?? ""} ${item.ocr_text ?? ""} ${
+          item.kind === "text" ? item.full_text : ""
+        } ${dims}`
+      );
+
+      return words.every((word) => haystack.includes(word));
     });
   }
 
