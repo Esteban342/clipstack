@@ -52,7 +52,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             commands::get_clips,
-            commands::paste_clip
+            commands::paste_clip,
+            commands::toggle_pin_clip,
+            commands::delete_clip,
+            commands::rename_clip,
+            commands::copy_ocr_text
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

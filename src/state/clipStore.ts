@@ -2,7 +2,12 @@ import type { ClipItem, ClipKind } from "../types/clipboard";
 
 export type FilterKind = "all" | ClipKind;
 
-const MAX_ITEMS = 20;
+function normalizeForSearch(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
 
 export class ClipStore {
   private items: ClipItem[] = [];
@@ -15,21 +20,13 @@ export class ClipStore {
     this.clampSelection();
   }
 
-  prependItem(item: ClipItem): void {
-    this.items = [
-      item,
-      ...this.items.filter((existing) => existing.id !== item.id),
-    ].slice(0, MAX_ITEMS);
-    this.selectedIndex = 0;
-  }
-
   setFilter(filter: FilterKind): void {
     this.filter = filter;
     this.selectedIndex = 0;
   }
 
   setSearchQuery(query: string): void {
-    this.searchQuery = query.trim().toLowerCase();
+    this.searchQuery = query.trim();
     this.selectedIndex = 0;
   }
 
@@ -38,12 +35,25 @@ export class ClipStore {
   }
 
   getFilteredItems(): ClipItem[] {
+    const words = normalizeForSearch(this.searchQuery)
+      .split(/\s+/)
+      .filter(Boolean);
+
     return this.items.filter((item) => {
       if (this.filter !== "all" && item.kind !== this.filter) return false;
-      if (!this.searchQuery) return true;
-      const target =
-        item.kind === "text" ? item.full_text : item.text_preview;
-      return target.toLowerCase().includes(this.searchQuery);
+      if (words.length === 0) return true;
+
+      const dims =
+        item.width && item.height
+          ? `${item.width}x${item.height} ${item.width}×${item.height}`
+          : "";
+      const haystack = normalizeForSearch(
+        `${item.text_preview} ${item.source_title ?? ""} ${item.ocr_text ?? ""} ${
+          item.kind === "text" ? item.full_text : ""
+        } ${dims}`
+      );
+
+      return words.every((word) => haystack.includes(word));
     });
   }
 
@@ -63,6 +73,15 @@ export class ClipStore {
       this.selectedIndex = 0;
     } else {
       this.selectedIndex = index;
+    }
+  }
+
+  selectById(id: number): void {
+    const idx = this.getFilteredItems().findIndex((item) => item.id === id);
+    if (idx !== -1) {
+      this.selectedIndex = idx;
+    } else {
+      this.clampSelection();
     }
   }
 

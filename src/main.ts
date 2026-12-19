@@ -1,11 +1,15 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createClipRow } from "./components/ClipCard";
 import {
+  copyOcrText,
+  deleteClip,
   fetchClips,
   onClipboardCleared,
   onClipboardUpdated,
   onPopupOpened,
   pasteClip,
+  renameClip,
+  togglePinClip,
 } from "./services/clipboardService";
 import { ClipStore, type FilterKind } from "./state/clipStore";
 import type { ClipItem } from "./types/clipboard";
@@ -20,11 +24,22 @@ const previewSpecsEl = document.getElementById("preview-specs") as HTMLElement;
 const counterEl = document.getElementById("counter") as HTMLElement;
 const searchInput = document.getElementById("search-input") as HTMLInputElement;
 const filterTabs = document.querySelectorAll<HTMLButtonElement>(".filter-tab");
+const contextMenuEl = document.getElementById("context-menu") as HTMLElement;
 
 let isHiding = false;
+let renamingId: number | null = null;
+let showImageText = false;
+
+function closeContextMenu(): void {
+  if (!contextMenuEl.hidden) {
+    contextMenuEl.hidden = true;
+    contextMenuEl.innerHTML = "";
+  }
+}
 
 function playOpenAnimation(): void {
   isHiding = false;
+  closeContextMenu();
   paletteEl.classList.remove("is-closing", "is-open");
   void paletteEl.offsetWidth;
   paletteEl.classList.add("is-open");
@@ -32,6 +47,9 @@ function playOpenAnimation(): void {
 
 function hideWithAnimation(): void {
   if (isHiding) return;
+  closeContextMenu();
+  renamingId = null;
+  showImageText = false;
   isHiding = true;
   paletteEl.classList.remove("is-open");
   paletteEl.classList.add("is-closing");
@@ -44,11 +62,212 @@ function hideWithAnimation(): void {
 
 async function handlePaste(item: ClipItem | null): Promise<void> {
   if (!item) return;
+  closeContextMenu();
+  renamingId = null;
   try {
     await pasteClip(item.id);
   } catch (err) {
     console.error("[ClipStack] Error al pegar:", err);
   }
+}
+
+async function handleCopyExtractedText(
+  item: ClipItem | null,
+  btn?: HTMLButtonElement
+): Promise<void> {
+  if (!item || !item.ocr_text) return;
+  closeContextMenu();
+  try {
+    await copyOcrText(item.id);
+    if (btn) {
+      btn.textContent = "¡Copiado!";
+      btn.classList.add("copied");
+      window.setTimeout(() => {
+        btn.textContent = "Copiar texto";
+        btn.classList.remove("copied");
+      }, 1400);
+    }
+  } catch (err) {
+    console.error("[ClipStack] Error copiando texto:", err);
+  }
+}
+
+async function handleTogglePin(item: ClipItem | null): Promise<void> {
+  if (!item) return;
+  closeContextMenu();
+  renamingId = null;
+  const updated = await togglePinClip(item.id);
+  store.setItems(updated);
+  store.selectById(item.id);
+  renderList(true);
+}
+
+async function handleDelete(item: ClipItem | null): Promise<void> {
+  if (!item) return;
+  closeContextMenu();
+  renamingId = null;
+  showImageText = false;
+  const updated = await deleteClip(item.id);
+  store.setItems(updated);
+  renderList(true);
+}
+
+function startRename(item: ClipItem | null): void {
+  if (!item) return;
+  closeContextMenu();
+  showImageText = false;
+  renamingId = item.id;
+  renderPreview(item);
+}
+
+function createBackArrowSvg(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("width", "13");
+  svg.setAttribute("height", "13");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+
+  const p1 = document.createElementNS(ns, "path");
+  p1.setAttribute("d", "m12 19-7-7 7-7");
+  const p2 = document.createElementNS(ns, "path");
+  p2.setAttribute("d", "M19 12H5");
+  svg.append(p1, p2);
+  return svg;
+}
+
+function buildRenameForm(item: ClipItem): HTMLFormElement {
+  const form = document.createElement("form");
+  form.className = "rename-form";
+
+  const input = document.createElement("input");
+  input.className = "rename-input";
+  input.type = "text";
+  input.spellcheck = false;
+  input.value = item.text_preview;
+  input.placeholder = "Nuevo nombre (vacío = automático)";
+
+  const saveBtn = document.createElement("button");
+  saveBtn.className = "rename-btn";
+  saveBtn.type = "submit";
+  saveBtn.textContent = "OK";
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const newTitle = input.value;
+    renamingId = null;
+    void renameClip(item.id, newTitle).then((updated) => {
+      store.setItems(updated);
+      store.selectById(item.id);
+      renderList(true);
+    });
+  });
+
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      renamingId = null;
+      renderPreview(item);
+    }
+  });
+
+  form.append(input, saveBtn);
+
+  window.setTimeout(() => {
+    input.focus();
+    input.select();
+  }, 10);
+
+  return form;
+}
+
+function openContextMenu(item: ClipItem, clientX: number, clientY: number): void {
+  contextMenuEl.innerHTML = "";
+
+  const makeItem = (
+    label: string,
+    hint: string,
+    onClick: () => void,
+    danger = false
+  ): HTMLButtonElement => {
+    const btn = document.createElement("button");
+    btn.className = danger ? "ctx-item ctx-danger" : "ctx-item";
+    const spanLabel = document.createElement("span");
+    spanLabel.textContent = label;
+    btn.appendChild(spanLabel);
+    if (hint) {
+      const kbd = document.createElement("kbd");
+      kbd.textContent = hint;
+      btn.appendChild(kbd);
+    }
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      onClick();
+    });
+    return btn;
+  };
+
+  const pasteBtn = makeItem("Pegar ahora", "↵", () => {
+    void handlePaste(item);
+  });
+
+  contextMenuEl.appendChild(pasteBtn);
+
+  if (item.kind === "image" && item.ocr_text) {
+    const toggleTextBtn = makeItem(
+      showImageText ? "Volver a la foto" : "Ver texto de la foto",
+      "T",
+      () => {
+        closeContextMenu();
+        showImageText = !showImageText;
+        renderPreview(item);
+      }
+    );
+    const copyTextBtn = makeItem("Copiar texto de la foto", "", () => {
+      void handleCopyExtractedText(item);
+    });
+    contextMenuEl.append(toggleTextBtn, copyTextBtn);
+  }
+
+  const pinBtn = makeItem(
+    item.pinned ? "Desfijar" : "Fijar arriba",
+    "P",
+    () => {
+      void handleTogglePin(item);
+    }
+  );
+
+  const renameBtn = makeItem("Renombrar", "F2", () => {
+    startRename(item);
+  });
+
+  const sep = document.createElement("div");
+  sep.className = "ctx-sep";
+
+  const delBtn = makeItem(
+    "Eliminar",
+    "Supr",
+    () => {
+      void handleDelete(item);
+    },
+    true
+  );
+
+  contextMenuEl.append(pinBtn, renameBtn, sep, delBtn);
+  contextMenuEl.hidden = false;
+
+  const menuW = contextMenuEl.offsetWidth || 210;
+  const menuH = contextMenuEl.offsetHeight || 190;
+  const maxX = window.innerWidth - menuW - 8;
+  const maxY = window.innerHeight - menuH - 8;
+
+  contextMenuEl.style.left = `${Math.max(8, Math.min(clientX, maxX))}px`;
+  contextMenuEl.style.top = `${Math.max(8, Math.min(clientY, maxY))}px`;
 }
 
 function looksLikeCode(text: string): boolean {
@@ -74,27 +293,76 @@ function renderPreview(item: ClipItem | null): void {
   wrap.style.flex = "1";
   wrap.style.minHeight = "0";
 
+  const specLeft = document.createElement("span");
+  specLeft.className = "spec-pill";
+
+  const specRight = document.createElement("span");
+
   if (item.kind === "image" && item.thumbnail_base64) {
-    const box = document.createElement("div");
-    box.className = "preview-image-box";
+    if (showImageText && item.ocr_text) {
+      const box = document.createElement("div");
+      box.className = "extract-box";
 
-    const img = document.createElement("img");
-    img.src = item.thumbnail_base64;
-    img.alt = "Vista previa";
+      const header = document.createElement("div");
+      header.className = "extract-header";
 
-    box.appendChild(img);
-    wrap.appendChild(box);
+      const backBtn = document.createElement("button");
+      backBtn.className = "extract-back-btn";
+      backBtn.title = "Volver a la foto (T / Esc)";
+      const backLabel = document.createElement("span");
+      backLabel.textContent = "Volver a la foto";
+      backBtn.append(createBackArrowSvg(), backLabel);
+      backBtn.addEventListener("click", () => {
+        showImageText = false;
+        renderPreview(item);
+      });
 
-    const spec = document.createElement("span");
-    spec.className = "spec-pill";
-    spec.textContent =
-      item.width && item.height ? `PNG · ${item.width}×${item.height} px` : "Imagen PNG";
+      const copyBtn = document.createElement("button");
+      copyBtn.className = "extract-copy-btn";
+      copyBtn.textContent = "Copiar texto";
+      copyBtn.addEventListener("click", () => {
+        void handleCopyExtractedText(item, copyBtn);
+      });
 
-    const idInfo = document.createElement("span");
-    idInfo.textContent = `#${item.id}`;
+      const body = document.createElement("div");
+      body.className = "extract-body";
+      body.textContent = item.ocr_text;
 
-    previewSpecsEl.append(spec, idInfo);
+      header.append(backBtn, copyBtn);
+      box.append(header, body);
+      wrap.appendChild(box);
+
+      specLeft.textContent = `${item.ocr_text.length} caracteres`;
+      specRight.textContent = "T / Esc volver";
+    } else {
+      const box = document.createElement("div");
+      box.className = "preview-image-box";
+
+      const img = document.createElement("img");
+      img.src = item.thumbnail_base64;
+      img.alt = "Vista previa";
+
+      box.appendChild(img);
+      wrap.appendChild(box);
+
+      if (renamingId === item.id) {
+        wrap.appendChild(buildRenameForm(item));
+      } else {
+        const caption = document.createElement("p");
+        caption.className = "preview-caption";
+        caption.textContent = item.text_preview;
+        wrap.appendChild(caption);
+      }
+
+      specLeft.textContent =
+        item.width && item.height ? `PNG · ${item.width}×${item.height}` : "PNG";
+      specRight.textContent = item.ocr_text ? "Tiene texto (T)" : `#${item.id}`;
+    }
   } else {
+    if (renamingId === item.id) {
+      wrap.appendChild(buildRenameForm(item));
+    }
+
     const isCode = looksLikeCode(item.full_text);
     const textDiv = document.createElement("div");
     textDiv.className = isCode ? "preview-text is-code" : "preview-text";
@@ -102,16 +370,11 @@ function renderPreview(item: ClipItem | null): void {
     wrap.appendChild(textDiv);
 
     const linesCount = item.full_text.split("\n").length;
-    const spec = document.createElement("span");
-    spec.className = "spec-pill";
-    spec.textContent = `${isCode ? "Código" : "Texto limpio"} · ${item.full_text.length} chars`;
-
-    const linesInfo = document.createElement("span");
-    linesInfo.textContent = `${linesCount} ${linesCount === 1 ? "línea" : "líneas"}`;
-
-    previewSpecsEl.append(spec, linesInfo);
+    specLeft.textContent = `${isCode ? "Código" : "Texto"} · ${item.full_text.length}c`;
+    specRight.textContent = `${linesCount} ${linesCount === 1 ? "línea" : "líneas"}`;
   }
 
+  previewSpecsEl.append(specLeft, specRight);
   previewStageEl.appendChild(wrap);
 }
 
@@ -166,10 +429,21 @@ function renderList(shouldScroll = false): void {
         void handlePaste(clickedItem);
       },
       (hoveredIndex) => {
+        if (renamingId !== null) return;
         if (store.getSelectedIndex() !== hoveredIndex) {
+          showImageText = false;
           store.setSelectedIndex(hoveredIndex);
           updateRailAndPreview(filtered, false);
         }
+      },
+      (ctxItem, ctxIndex, event) => {
+        renamingId = null;
+        if (store.getSelectedIndex() !== ctxIndex) {
+          showImageText = false;
+        }
+        store.setSelectedIndex(ctxIndex);
+        updateRailAndPreview(filtered, false);
+        openContextMenu(ctxItem, event.clientX, event.clientY);
       }
     );
     rowsEl.appendChild(row);
@@ -179,12 +453,18 @@ function renderList(shouldScroll = false): void {
 }
 
 searchInput.addEventListener("input", () => {
+  closeContextMenu();
+  renamingId = null;
+  showImageText = false;
   store.setSearchQuery(searchInput.value);
   renderList(true);
 });
 
 filterTabs.forEach((tab) => {
   tab.addEventListener("click", () => {
+    closeContextMenu();
+    renamingId = null;
+    showImageText = false;
     filterTabs.forEach((t) => t.classList.remove("active"));
     tab.classList.add("active");
     const nextFilter = (tab.dataset.filter as FilterKind) ?? "all";
@@ -198,6 +478,9 @@ listPaneEl.addEventListener(
   "wheel",
   (event: WheelEvent) => {
     event.preventDefault();
+    closeContextMenu();
+    renamingId = null;
+    showImageText = false;
     const now = Date.now();
     if (now - lastWheelAt < 40 || Math.abs(event.deltaY) < 8) return;
     lastWheelAt = now;
@@ -212,17 +495,34 @@ listPaneEl.addEventListener(
   { passive: false }
 );
 
-window.addEventListener("keydown", (event: KeyboardEvent) => {
-  const typingInSearch = document.activeElement === searchInput;
+window.addEventListener("click", () => {
+  closeContextMenu();
+});
 
-  if (event.key === "/" && !typingInSearch) {
+window.addEventListener("contextmenu", (event) => {
+  event.preventDefault();
+});
+
+window.addEventListener("keydown", (event: KeyboardEvent) => {
+  const activeEl = document.activeElement;
+  const typingInSearch = activeEl === searchInput;
+  const typingInInput = activeEl instanceof HTMLInputElement;
+
+  if (typingInInput && !typingInSearch) {
+    return;
+  }
+
+  if (event.key === "/" && !typingInInput) {
     event.preventDefault();
+    closeContextMenu();
     searchInput.focus();
     return;
   }
 
   if (event.key === "ArrowDown") {
     event.preventDefault();
+    closeContextMenu();
+    showImageText = false;
     const filtered = store.getFilteredItems();
     if (filtered.length === 0) return;
     store.moveSelection(1);
@@ -232,6 +532,8 @@ window.addEventListener("keydown", (event: KeyboardEvent) => {
 
   if (event.key === "ArrowUp") {
     event.preventDefault();
+    closeContextMenu();
+    showImageText = false;
     const filtered = store.getFilteredItems();
     if (filtered.length === 0) return;
     store.moveSelection(-1);
@@ -247,18 +549,52 @@ window.addEventListener("keydown", (event: KeyboardEvent) => {
 
   if (event.key === "Escape") {
     event.preventDefault();
-    if (typingInSearch && searchInput.value) {
+    if (!contextMenuEl.hidden) {
+      closeContextMenu();
+    } else if (typingInSearch && searchInput.value) {
       searchInput.value = "";
       store.setSearchQuery("");
       searchInput.blur();
       renderList(true);
+    } else if (showImageText) {
+      showImageText = false;
+      renderPreview(store.getSelectedItem());
     } else {
       hideWithAnimation();
     }
     return;
   }
 
-  if (!typingInSearch && /^[1-9]$/.test(event.key)) {
+  if (!typingInInput && event.key === "F2") {
+    event.preventDefault();
+    startRename(store.getSelectedItem());
+    return;
+  }
+
+  if (!typingInInput && event.key === "Delete") {
+    event.preventDefault();
+    void handleDelete(store.getSelectedItem());
+    return;
+  }
+
+  if (!typingInInput && event.key.toLowerCase() === "p") {
+    event.preventDefault();
+    void handleTogglePin(store.getSelectedItem());
+    return;
+  }
+
+  if (!typingInInput && event.key.toLowerCase() === "t") {
+    const selected = store.getSelectedItem();
+    if (selected && selected.kind === "image" && selected.ocr_text) {
+      event.preventDefault();
+      closeContextMenu();
+      showImageText = !showImageText;
+      renderPreview(selected);
+    }
+    return;
+  }
+
+  if (!typingInInput && /^[1-9]$/.test(event.key)) {
     event.preventDefault();
     const item = store.getByShortcutNumber(Number(event.key));
     void handlePaste(item);
@@ -270,13 +606,17 @@ async function init(): Promise<void> {
   store.setItems(initialClips);
   renderList();
 
-  await onClipboardUpdated((item) => {
-    store.prependItem(item);
+  await onClipboardUpdated(async () => {
+    if (renamingId !== null) return;
+    const latest = await fetchClips();
+    store.setItems(latest);
     renderList();
   });
 
   await onPopupOpened(async () => {
     const latest = await fetchClips();
+    renamingId = null;
+    showImageText = false;
     searchInput.value = "";
     searchInput.blur();
     store.setSearchQuery("");
@@ -284,16 +624,17 @@ async function init(): Promise<void> {
     filterTabs.forEach((t) =>
       t.classList.toggle("active", t.dataset.filter === "all")
     );
-
-    await onClipboardCleared(() => {
-    store.setItems([]);
-    renderList();
-  });
-  
     store.setItems(latest);
     store.resetSelection();
     renderList(true);
     playOpenAnimation();
+  });
+
+  await onClipboardCleared(() => {
+    renamingId = null;
+    showImageText = false;
+    store.setItems([]);
+    renderList();
   });
 }
 

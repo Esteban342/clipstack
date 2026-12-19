@@ -28,6 +28,7 @@
           id="search-input"
           class="search-input"
           type="text"
+          spellcheck="false"
           placeholder="Buscar en el historial... (presiona /)"
           autocomplete="off"
         />
@@ -55,12 +56,15 @@
           Clip<span>Stack</span> · <span id="counter">0</span>
         </div>
         <div class="hints">
-          <span class="hint-item"><kbd>Rueda</kbd><kbd>↑↓</kbd> mover</span>
+          <span class="hint-item"><kbd>Rueda</kbd><kbd>↑↓</kbd></span>
           <span class="hint-item"><kbd>↵</kbd> pegar</span>
-          <span class="hint-item"><kbd>1-9</kbd> directo</span>
-          <span class="hint-item"><kbd>Esc</kbd></span>
+          <span class="hint-item"><kbd>P</kbd> fijar</span>
+          <span class="hint-item"><kbd>Supr</kbd> borrar</span>
+          <span class="hint-item"><kbd>Clic der.</kbd></span>
         </div>
       </footer>
     </main>
+
+    <div id="context-menu" class="context-menu" role="menu" hidden></div>
   </body>
 </html>

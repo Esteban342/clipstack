@@ -41,15 +41,33 @@ function createRowIcon(kind: ClipKind): SVGSVGElement {
   return svg;
 }
 
+function createPinIcon(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "row-pin");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "currentColor");
+
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute(
+    "d",
+    "M16 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1-.4 1.66l-3.6.9-3.14 3.14.64 3.84a1 1 0 0 1-1.7.87l-3.36-3.36-4.44 4.44-1.4-1.4 4.44-4.44-3.36-3.36a1 1 0 0 1 .87-1.7l3.84.64 3.14-3.14.9-3.6A1 1 0 0 1 16 3Z"
+  );
+  svg.appendChild(path);
+  return svg;
+}
+
 export function createClipRow(
   item: ClipItem,
   index: number,
   isSelected: boolean,
   onPaste: (item: ClipItem) => void,
-  onHover: (index: number) => void
+  onHover: (index: number) => void,
+  onContextMenu: (item: ClipItem, index: number, event: MouseEvent) => void
 ): HTMLElement {
   const row = document.createElement("div");
   row.className = isSelected ? "clip-row selected" : "clip-row";
+  if (item.pinned) row.classList.add("pinned");
 
   const num = document.createElement("span");
   num.className = "row-num";
@@ -61,6 +79,12 @@ export function createClipRow(
   title.className = "row-title";
   title.textContent = item.text_preview;
 
+  row.append(num, icon, title);
+
+  if (item.pinned) {
+    row.appendChild(createPinIcon());
+  }
+
   const meta = document.createElement("span");
   meta.className = "row-meta";
   if (item.kind === "image" && item.width && item.height) {
@@ -68,8 +92,7 @@ export function createClipRow(
   } else {
     meta.textContent = `${item.full_text.length}c`;
   }
-
-  row.append(num, icon, title, meta);
+  row.appendChild(meta);
 
   row.addEventListener("mouseenter", () => {
     onHover(index);
@@ -77,6 +100,12 @@ export function createClipRow(
 
   row.addEventListener("click", () => {
     onPaste(item);
+  });
+
+  row.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onContextMenu(item, index, event);
   });
 
   return row;
