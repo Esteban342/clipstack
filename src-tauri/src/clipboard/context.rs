@@ -170,10 +170,9 @@ fn extract_img_alt(html: &str) -> Option<String> {
 
     let (val_start, quote) = if let Some(idx) = img_tag_low.find("alt=\"") {
         (idx + 5, '"')
-    } else if let Some(idx) = img_tag_low.find("alt='") {
-        (idx + 5, '\'')
     } else {
-        return None;
+        let idx = img_tag_low.find("alt='")?;
+        (idx + 5, '\'')
     };
 
     let rest = &img_tag[val_start..];

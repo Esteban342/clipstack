@@ -5,6 +5,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const MAX_ITEMS: usize = 20;
+const MAX_TOTAL_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 
 /// Calcula una huella rápida de píxeles RGB para reconocer imágenes internas al instante
 pub fn compute_rgb_fingerprint(width: u32, height: u32, rgba: &[u8]) -> u64 {
@@ -164,7 +165,7 @@ pub struct ClipboardStoreInner {
     pub last_internal_image: Option<(u32, u32, u64, Instant)>,
     pub suppress_existing_until: Option<Instant>,
     pub last_activity_at: Option<Instant>,
-    pub active_index: usize,
+    pub active_id: Option<u64>,
 }
 
 pub struct ClipboardStore {
@@ -183,7 +184,7 @@ impl ClipboardStore {
                 last_internal_image: None,
                 suppress_existing_until: None,
                 last_activity_at: None,
-                active_index: 0,
+                active_id: None,
             }),
             paused: AtomicBool::new(false),
         }
@@ -201,7 +202,9 @@ impl ClipboardStore {
     pub fn clear_all(&self) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.items.retain(|c| c.pinned);
-            guard.active_index = 0;
+            if !guard.items.iter().any(|c| Some(c.id) == guard.active_id) {
+                guard.active_id = guard.items.front().map(|c| c.id);
+            }
             guard.last_internal_text = None;
             guard.last_internal_image = None;
             guard.suppress_existing_until = None;
@@ -326,19 +329,34 @@ impl ClipboardStore {
             }
         }
 
-        let insert_idx = guard
+        let initial_insert_idx = guard
             .items
             .iter()
             .position(|c| !c.pinned)
             .unwrap_or(guard.items.len());
 
-        if insert_idx < guard.items.len() {
-            let first_unpinned = &guard.items[insert_idx];
+        if initial_insert_idx < guard.items.len() {
+            let first_unpinned = &guard.items[initial_insert_idx];
             if first_unpinned.kind == ClipKind::Text && first_unpinned.text.as_deref() == Some(&text)
             {
                 return None;
             }
         }
+
+        if guard.items.len() >= MAX_ITEMS {
+            if let Some(rm_idx) = guard.items.iter().rposition(|c| !c.pinned) {
+                guard.items.remove(rm_idx);
+            } else {
+                println!("[ClipStack] Almacén lleno: todos los espacios están fijados");
+                return None;
+            }
+        }
+
+        let insert_idx = guard
+            .items
+            .iter()
+            .position(|c| !c.pinned)
+            .unwrap_or(guard.items.len());
 
         let id = guard.next_id;
         guard.next_id += 1;
@@ -359,19 +377,11 @@ impl ClipboardStore {
 
         let dto = clip.to_dto();
         guard.items.insert(insert_idx, clip);
-        guard.active_index = insert_idx;
+        guard.active_id = Some(id);
         guard.last_activity_at = Some(now);
         guard.last_internal_text = None;
         guard.last_internal_image = None;
         guard.suppress_existing_until = None;
-
-        if guard.items.len() > MAX_ITEMS {
-            if let Some(rm_idx) = guard.items.iter().rposition(|c| !c.pinned) {
-                guard.items.remove(rm_idx);
-            } else {
-                guard.items.pop_back();
-            }
-        }
 
         Some(dto)
     }
@@ -406,20 +416,57 @@ impl ClipboardStore {
             }
         }
 
-        let insert_idx = guard
+        let initial_insert_idx = guard
             .items
             .iter()
             .position(|c| !c.pinned)
             .unwrap_or(guard.items.len());
 
-        if insert_idx < guard.items.len() {
-            let first_unpinned = &guard.items[insert_idx];
+        if initial_insert_idx < guard.items.len() {
+            let first_unpinned = &guard.items[initial_insert_idx];
             if first_unpinned.kind == ClipKind::Image
                 && first_unpinned.image_png.as_deref() == Some(&image_png)
             {
                 return None;
             }
         }
+
+        let new_len = image_png.len();
+        loop {
+            let current_total: usize = guard
+                .items
+                .iter()
+                .filter_map(|c| c.image_png.as_ref().map(Vec::len))
+                .sum();
+            if current_total + new_len <= MAX_TOTAL_IMAGE_BYTES {
+                break;
+            }
+            if let Some(rm_idx) = guard
+                .items
+                .iter()
+                .rposition(|c| !c.pinned && c.kind == ClipKind::Image)
+            {
+                guard.items.remove(rm_idx);
+            } else {
+                println!("[ClipStack] Límite de memoria (64 MB) ocupado por imágenes fijadas");
+                return None;
+            }
+        }
+
+        if guard.items.len() >= MAX_ITEMS {
+            if let Some(rm_idx) = guard.items.iter().rposition(|c| !c.pinned) {
+                guard.items.remove(rm_idx);
+            } else {
+                println!("[ClipStack] Almacén lleno: todos los espacios están fijados");
+                return None;
+            }
+        }
+
+        let insert_idx = guard
+            .items
+            .iter()
+            .position(|c| !c.pinned)
+            .unwrap_or(guard.items.len());
 
         let id = guard.next_id;
         guard.next_id += 1;
@@ -440,19 +487,11 @@ impl ClipboardStore {
 
         let dto = clip.to_dto();
         guard.items.insert(insert_idx, clip);
-        guard.active_index = insert_idx;
+        guard.active_id = Some(id);
         guard.last_activity_at = Some(now);
         guard.last_internal_text = None;
         guard.last_internal_image = None;
         guard.suppress_existing_until = None;
-
-        if guard.items.len() > MAX_ITEMS {
-            if let Some(rm_idx) = guard.items.iter().rposition(|c| !c.pinned) {
-                guard.items.remove(rm_idx);
-            } else {
-                guard.items.pop_back();
-            }
-        }
 
         Some(dto)
     }
@@ -466,10 +505,10 @@ impl ClipboardStore {
 
     pub fn get_by_id(&self, id: u64) -> Option<StoredClip> {
         let mut guard = self.inner.lock().ok()?;
-        let pos = guard.items.iter().position(|item| item.id == id)?;
-        guard.active_index = pos;
+        let clip = guard.items.iter().find(|item| item.id == id)?.clone();
+        guard.active_id = Some(id);
         guard.last_activity_at = Some(Instant::now());
-        guard.items.get(pos).cloned()
+        Some(clip)
     }
 
     pub fn step_and_get(&self, delta: isize) -> Option<(usize, StoredClip)> {
@@ -479,17 +518,21 @@ impl ClipboardStore {
             return None;
         }
 
-        let current = guard.active_index.min(len - 1) as isize;
+        let current = guard
+            .active_id
+            .and_then(|aid| guard.items.iter().position(|c| c.id == aid))
+            .unwrap_or(0) as isize;
         let next = (current + delta).rem_euclid(len as isize) as usize;
-        guard.active_index = next;
+        let clip = guard.items.get(next)?.clone();
+        guard.active_id = Some(clip.id);
         guard.last_activity_at = Some(Instant::now());
-        guard.items.get(next).cloned().map(|clip| (next, clip))
+        Some((next, clip))
     }
 
     pub fn toggle_pin(&self, id: u64) -> Vec<ClipItemDto> {
         if let Ok(mut guard) = self.inner.lock() {
-            if let Some(pos) = guard.items.iter().position(|item| item.id == id) {
-                if let Some(mut clip) = guard.items.remove(pos) {
+            if let Some(pos) = guard.items.iter().position(|item| item.id == id)
+                && let Some(mut clip) = guard.items.remove(pos) {
                     clip.pinned = !clip.pinned;
                     if clip.pinned {
                         guard.items.push_front(clip);
@@ -502,7 +545,6 @@ impl ClipboardStore {
                         guard.items.insert(insert_idx, clip);
                     }
                 }
-            }
             return guard.items.iter().map(|item| item.to_dto()).collect();
         }
         Vec::new()
@@ -512,10 +554,12 @@ impl ClipboardStore {
         if let Ok(mut guard) = self.inner.lock() {
             if let Some(pos) = guard.items.iter().position(|item| item.id == id) {
                 guard.items.remove(pos);
-                if guard.items.is_empty() {
-                    guard.active_index = 0;
-                } else {
-                    guard.active_index = guard.active_index.min(guard.items.len() - 1);
+                if guard.active_id == Some(id) {
+                    guard.active_id = guard
+                        .items
+                        .get(pos)
+                        .or_else(|| guard.items.front())
+                        .map(|c| c.id);
                 }
             }
             return guard.items.iter().map(|item| item.to_dto()).collect();
@@ -538,11 +582,109 @@ impl ClipboardStore {
         Vec::new()
     }
 
-    /// Guarda el texto extraído por OCR para una imagen ya almacenada
     pub fn set_ocr_text(&self, id: u64, ocr_text: String) -> Option<ClipItemDto> {
         let mut guard = self.inner.lock().ok()?;
         let clip = guard.items.iter_mut().find(|item| item.id == id)?;
         clip.ocr_text = Some(ocr_text);
         Some(clip.to_dto())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_pinned_items_at_top_and_evicts_only_unpinned() {
+        let store = ClipboardStore::new();
+        let first = store.add_text("fijado".into()).unwrap();
+        store.toggle_pin(first.id);
+
+        for i in 1..=22 {
+            store.add_text(format!("item {i}"));
+        }
+
+        let all = store.get_all_dtos();
+        assert_eq!(all.len(), MAX_ITEMS);
+        assert_eq!(all[0].id, first.id);
+        assert!(all[0].pinned);
+        assert_eq!(all[1].text_preview, "item 22");
+    }
+
+    #[test]
+    fn protects_pinned_items_when_all_slots_are_pinned() {
+        let store = ClipboardStore::new();
+        for i in 1..=MAX_ITEMS {
+            let dto = store.add_text(format!("pin {i}")).unwrap();
+            store.toggle_pin(dto.id);
+        }
+
+        let extra = store.add_text("no cabe".into());
+        assert!(extra.is_none());
+        assert_eq!(store.get_all_dtos().len(), MAX_ITEMS);
+    }
+
+    #[test]
+    fn active_id_stays_synced_after_pin_reorder() {
+        let store = ClipboardStore::new();
+        let a = store.add_text("A".into()).unwrap();
+        let b = store.add_text("B".into()).unwrap();
+        let _c = store.add_text("C".into()).unwrap();
+
+        // Seleccionamos B manualmente y luego movemos A al frente fijándolo
+        store.get_by_id(b.id).unwrap();
+        store.toggle_pin(a.id);
+
+        // El orden ahora es [A(pin), C, B]; avanzar +1 desde B debe volver a A
+        let (_idx, next) = store.step_and_get(1).unwrap();
+        assert_eq!(next.id, a.id);
+    }
+
+    #[test]
+    fn deduplicates_consecutive_and_internal_writes() {
+        let store = ClipboardStore::new();
+        assert!(store.add_text("hola".into()).is_some());
+        assert!(store.add_text("hola".into()).is_none());
+
+        store.mark_internal_text("interno");
+        assert!(store.is_internal_text("interno"));
+        assert!(store.add_text("interno".into()).is_none());
+    }
+
+    #[test]
+    fn enforces_total_image_memory_budget() {
+        let store = ClipboardStore::new();
+        let img1 = vec![1u8; 25 * 1024 * 1024];
+        let img2 = vec![2u8; 25 * 1024 * 1024];
+        let img3 = vec![3u8; 25 * 1024 * 1024];
+
+        let d1 = store
+            .add_image(img1, "b1".into(), 100, 100, None)
+            .unwrap();
+        let d2 = store
+            .add_image(img2, "b2".into(), 100, 100, None)
+            .unwrap();
+        let d3 = store
+            .add_image(img3, "b3".into(), 100, 100, None)
+            .unwrap();
+
+        let all = store.get_all_dtos();
+        assert_eq!(all.len(), 2);
+        assert!(all.iter().all(|c| c.id != d1.id));
+        assert!(all.iter().any(|c| c.id == d2.id));
+        assert!(all.iter().any(|c| c.id == d3.id));
+    }
+
+    #[test]
+    fn clear_all_preserves_pinned_items() {
+        let store = ClipboardStore::new();
+        let p = store.add_text("importante".into()).unwrap();
+        store.toggle_pin(p.id);
+        store.add_text("temporal".into());
+
+        store.clear_all();
+        let all = store.get_all_dtos();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].id, p.id);
     }
 }

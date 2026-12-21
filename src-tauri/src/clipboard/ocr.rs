@@ -36,7 +36,7 @@ pub fn extract_text_from_png(png_bytes: &[u8]) -> Option<String> {
     let rgba = prepared.to_rgba8();
     let (pw, ph) = (rgba.width(), rgba.height());
     let mut bgra = rgba.into_raw();
-    for pixel in bgra.chunks_exact_mut(4) {
+    for pixel in bgra.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2); // Intercambia Rojo y Azul
     }
 

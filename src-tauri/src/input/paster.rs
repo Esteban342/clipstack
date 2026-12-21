@@ -184,21 +184,18 @@ pub fn swap_live_clip(delta: isize, store: &Arc<ClipboardStore>) -> Result<(), S
         .map_err(|e| format!("Error soltando Ctrl: {e}"))?;
 
     if should_undo {
-        println!(
-            "[ClipStack] Cambio en vivo -> #{} ({})",
-            index + 1,
-            clip.to_dto().text_preview
-        );
+        println!("[ClipStack] Cambio en vivo -> #{} (id={})", index + 1, clip.id);
     } else {
         println!(
-            "[ClipStack] Pegado seguro (sin Ctrl+Z por inactividad) -> #{} ({})",
+            "[ClipStack] Pegado seguro (sin Ctrl+Z por inactividad) -> #{} (id={})",
             index + 1,
-            clip.to_dto().text_preview
+            clip.id
         );
     }
 
     Ok(())
 }
+
 /// Copia texto puro al portapapeles sin cerrar la ventana ni duplicarlo en el historial
 pub fn copy_text_only(text: &str, store: &Arc<ClipboardStore>) -> Result<(), String> {
     let mut clipboard =

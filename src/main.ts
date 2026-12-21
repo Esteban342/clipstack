@@ -25,10 +25,21 @@ const counterEl = document.getElementById("counter") as HTMLElement;
 const searchInput = document.getElementById("search-input") as HTMLInputElement;
 const filterTabs = document.querySelectorAll<HTMLButtonElement>(".filter-tab");
 const contextMenuEl = document.getElementById("context-menu") as HTMLElement;
+const errorToastEl = document.getElementById("error-toast") as HTMLElement;
 
 let isHiding = false;
 let renamingId: number | null = null;
 let showImageText = false;
+let errorTimer: number | undefined;
+
+function showErrorToast(message: string): void {
+  errorToastEl.textContent = message;
+  errorToastEl.hidden = false;
+  window.clearTimeout(errorTimer);
+  errorTimer = window.setTimeout(() => {
+    errorToastEl.hidden = true;
+  }, 3000);
+}
 
 function closeContextMenu(): void {
   if (!contextMenuEl.hidden) {
@@ -67,7 +78,7 @@ async function handlePaste(item: ClipItem | null): Promise<void> {
   try {
     await pasteClip(item.id);
   } catch (err) {
-    console.error("[ClipStack] Error al pegar:", err);
+    showErrorToast(`No se pudo pegar: ${String(err)}`);
   }
 }
 
@@ -88,7 +99,7 @@ async function handleCopyExtractedText(
       }, 1400);
     }
   } catch (err) {
-    console.error("[ClipStack] Error copiando texto:", err);
+    showErrorToast(`No se pudo copiar el texto: ${String(err)}`);
   }
 }
 
@@ -96,10 +107,14 @@ async function handleTogglePin(item: ClipItem | null): Promise<void> {
   if (!item) return;
   closeContextMenu();
   renamingId = null;
-  const updated = await togglePinClip(item.id);
-  store.setItems(updated);
-  store.selectById(item.id);
-  renderList(true);
+  try {
+    const updated = await togglePinClip(item.id);
+    store.setItems(updated);
+    store.selectById(item.id);
+    renderList(true);
+  } catch (err) {
+    showErrorToast(`Error al fijar: ${String(err)}`);
+  }
 }
 
 async function handleDelete(item: ClipItem | null): Promise<void> {
@@ -107,9 +122,13 @@ async function handleDelete(item: ClipItem | null): Promise<void> {
   closeContextMenu();
   renamingId = null;
   showImageText = false;
-  const updated = await deleteClip(item.id);
-  store.setItems(updated);
-  renderList(true);
+  try {
+    const updated = await deleteClip(item.id);
+    store.setItems(updated);
+    renderList(true);
+  } catch (err) {
+    showErrorToast(`Error al eliminar: ${String(err)}`);
+  }
 }
 
 function startRename(item: ClipItem | null): void {
@@ -160,11 +179,15 @@ function buildRenameForm(item: ClipItem): HTMLFormElement {
     e.preventDefault();
     const newTitle = input.value;
     renamingId = null;
-    void renameClip(item.id, newTitle).then((updated) => {
-      store.setItems(updated);
-      store.selectById(item.id);
-      renderList(true);
-    });
+    renameClip(item.id, newTitle)
+      .then((updated) => {
+        store.setItems(updated);
+        store.selectById(item.id);
+        renderList(true);
+      })
+      .catch((err) => {
+        showErrorToast(`Error al renombrar: ${String(err)}`);
+      });
   });
 
   input.addEventListener("keydown", (e) => {
@@ -602,9 +625,13 @@ window.addEventListener("keydown", (event: KeyboardEvent) => {
 });
 
 async function init(): Promise<void> {
-  const initialClips = await fetchClips();
-  store.setItems(initialClips);
-  renderList();
+  try {
+    const initialClips = await fetchClips();
+    store.setItems(initialClips);
+    renderList();
+  } catch (err) {
+    showErrorToast(`No se pudo cargar el historial: ${String(err)}`);
+  }
 
   await onClipboardUpdated(async () => {
     if (renamingId !== null) return;

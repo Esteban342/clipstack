@@ -19,25 +19,25 @@ pub fn is_clipboard_private() -> bool {
         (avail != 0).then_some(fmt)
     }
 
-    fn is_dword_zero(fmt: u32) -> bool {
+    fn is_dword_zero_or_unreadable(fmt: u32) -> bool {
         unsafe {
             let null_hwnd: HWND = std::ptr::null_mut();
             if OpenClipboard(null_hwnd) == 0 {
-                return false;
+                return true;
             }
             let blocked = (|| {
                 let handle = GetClipboardData(fmt);
                 if handle.is_null() {
-                    return false;
+                    return true;
                 }
                 let hglobal: HGLOBAL = handle as HGLOBAL;
                 let size = GlobalSize(hglobal);
                 if size < 4 {
-                    return false;
+                    return true;
                 }
                 let ptr = GlobalLock(hglobal);
                 if ptr.is_null() {
-                    return false;
+                    return true;
                 }
                 let bytes = std::slice::from_raw_parts(ptr as *const u8, 4);
                 let result = bytes == [0, 0, 0, 0];
@@ -49,19 +49,16 @@ pub fn is_clipboard_private() -> bool {
         }
     }
 
-    // 1. Marcas de gestores de contraseñas que prohíben guardar la copia
     if has_format("ExcludeClipboardContentFromMonitorProcessing").is_some()
         || has_format("Clipboard Viewer Ignore").is_some()
     {
         return true;
     }
 
-    // 2. Marca de Windows 10/11 (ej. Chrome Incógnito) cuando vale 0
-    if let Some(fmt) = has_format("CanIncludeInClipboardHistory") {
-        if is_dword_zero(fmt) {
+    if let Some(fmt) = has_format("CanIncludeInClipboardHistory")
+        && is_dword_zero_or_unreadable(fmt) {
             return true;
         }
-    }
 
     false
 }

@@ -84,12 +84,11 @@ pub fn register_global_shortcuts(app: &AppHandle) -> Result<(), Box<dyn std::err
 }
 
 fn ensure_popup_hidden(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        if window.is_visible().unwrap_or(false) {
+    if let Some(window) = app.get_webview_window("main")
+        && window.is_visible().unwrap_or(false) {
             let _ = window.hide();
             std::thread::sleep(Duration::from_millis(60));
         }
-    }
 }
 
 pub fn toggle_popup(app: &AppHandle) {
@@ -119,8 +118,8 @@ fn position_near_cursor(window: &WebviewWindow) {
     let mut target_x = cursor.x as i32 + 12;
     let mut target_y = cursor.y as i32 + 12;
 
-    if let Ok(monitors) = window.available_monitors() {
-        if let Some(monitor) = monitors.into_iter().find(|m| {
+    if let Ok(monitors) = window.available_monitors()
+        && let Some(monitor) = monitors.into_iter().find(|m| {
             let pos = m.position();
             let size = m.size();
             let mx = pos.x as f64;
@@ -141,7 +140,6 @@ fn position_near_cursor(window: &WebviewWindow) {
                 target_y = (cursor.y as i32 - win_size.height as i32 - 12).max(mon_pos.y + 8);
             }
         }
-    }
 
     let _ = window.set_position(PhysicalPosition::new(target_x, target_y));
 }
