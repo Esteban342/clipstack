@@ -8,6 +8,7 @@ use base64::prelude::*;
 use clipboard_master::{CallbackResult, ClipboardHandler, Master};
 use image::{DynamicImage, ImageFormat, RgbaImage};
 use std::io::{self, Cursor};
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
@@ -20,15 +21,21 @@ struct ClipMonitorHandler {
     store: Arc<ClipboardStore>,
     app_handle: AppHandle,
     clipboard: Option<Clipboard>,
+    ocr_tx: SyncSender<(u64, Vec<u8>)>,
 }
 
 impl ClipMonitorHandler {
-    fn new(store: Arc<ClipboardStore>, app_handle: AppHandle) -> Self {
+    fn new(
+        store: Arc<ClipboardStore>,
+        app_handle: AppHandle,
+        ocr_tx: SyncSender<(u64, Vec<u8>)>,
+    ) -> Self {
         let clipboard = Clipboard::new().ok();
         Self {
             store,
             app_handle,
             clipboard,
+            ocr_tx,
         }
     }
 
@@ -68,7 +75,11 @@ impl ClipMonitorHandler {
                     return;
                 }
                 if let Some(dto) = self.store.add_text(cleaned) {
-                    println!("[ClipStack] Texto guardado (id={}): {}", dto.id, dto.text_preview);
+                    println!(
+                        "[ClipStack] Texto guardado (id={}, {} chars)",
+                        dto.id,
+                        dto.full_text.len()
+                    );
                     let _ = self.app_handle.emit("clipboard-updated", dto);
                 }
                 return;
@@ -127,27 +138,14 @@ impl ClipMonitorHandler {
                         .add_image(png_bytes, thumbnail_base64, width, height, source_title)
                 {
                     println!(
-                        "[ClipStack] Imagen guardada (id={}): {} ({}x{})",
-                        dto.id, dto.text_preview, width, height
+                        "[ClipStack] Imagen guardada (id={}, {}x{})",
+                        dto.id, width, height
                     );
                     let clip_id = dto.id;
                     let _ = self.app_handle.emit("clipboard-updated", dto);
 
-                    // Correr OCR en segundo plano para no congelar el portapapeles
-                    let store_ocr = Arc::clone(&self.store);
-                    let handle_ocr = self.app_handle.clone();
-                    std::thread::spawn(move || {
-                        if let Some(ocr_text) = extract_text_from_png(&png_for_ocr) {
-                            if let Some(updated_dto) = store_ocr.set_ocr_text(clip_id, ocr_text) {
-                                println!(
-                                    "[ClipStack] OCR detectado (id={}): {} caracteres",
-                                    clip_id,
-                                    updated_dto.ocr_text.as_deref().map_or(0, str::len)
-                                );
-                                let _ = handle_ocr.emit("clipboard-updated", updated_dto);
-                            }
-                        }
-                    });
+                    // Enviar a la cola única de OCR sin abrir hilos nuevos cada vez
+                    let _ = self.ocr_tx.try_send((clip_id, png_for_ocr));
                 }
             }
         }
@@ -167,8 +165,27 @@ impl ClipboardHandler for ClipMonitorHandler {
 }
 
 pub fn start_clipboard_listener(store: Arc<ClipboardStore>, app_handle: AppHandle) {
+    let (ocr_tx, ocr_rx) = mpsc::sync_channel::<(u64, Vec<u8>)>(8);
+
+    // Único hilo trabajador para procesar la cola OCR en orden
+    let store_ocr = Arc::clone(&store);
+    let handle_ocr = app_handle.clone();
     std::thread::spawn(move || {
-        let handler = ClipMonitorHandler::new(store, app_handle);
+        while let Ok((clip_id, png_for_ocr)) = ocr_rx.recv() {
+            if let Some(ocr_text) = extract_text_from_png(&png_for_ocr)
+                && let Some(updated_dto) = store_ocr.set_ocr_text(clip_id, ocr_text) {
+                    println!(
+                        "[ClipStack] OCR detectado (id={}): {} caracteres",
+                        clip_id,
+                        updated_dto.ocr_text.as_deref().map_or(0, str::len)
+                    );
+                    let _ = handle_ocr.emit("clipboard-updated", updated_dto);
+                }
+        }
+    });
+
+    std::thread::spawn(move || {
+        let handler = ClipMonitorHandler::new(store, app_handle, ocr_tx);
         match Master::new(handler) {
             Ok(mut master) => {
                 if let Err(err) = master.run() {

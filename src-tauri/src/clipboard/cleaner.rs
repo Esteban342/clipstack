@@ -21,3 +21,20 @@ pub fn clean_text(raw: &str) -> String {
 
     result_lines.join("\n").trim().to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::clean_text;
+
+    #[test]
+    fn cleans_nbsp_and_excess_blank_lines() {
+        let raw = "  Hola\u{00A0}mundo  \r\n\r\n\r\n\r\nAdiós   ";
+        assert_eq!(clean_text(raw), "Hola mundo\n\nAdiós");
+    }
+
+    #[test]
+    fn preserves_inner_indentation() {
+        let raw = "fn main() {\n    println!(\"hola\");\n}\n";
+        assert_eq!(clean_text(raw), "fn main() {\n    println!(\"hola\");\n}");
+    }
+}
