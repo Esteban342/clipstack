@@ -1,10 +1,12 @@
+use crate::storage::persistence;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const MAX_ITEMS: usize = 20;
+const MAX_ITEMS: usize = 50;
 const MAX_TOTAL_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 
 /// Calcula una huella rápida de píxeles RGB para reconocer imágenes internas al instante
@@ -166,6 +168,7 @@ pub struct ClipboardStoreInner {
     pub suppress_existing_until: Option<Instant>,
     pub last_activity_at: Option<Instant>,
     pub active_id: Option<u64>,
+    pub persistence_dir: Option<PathBuf>,
 }
 
 pub struct ClipboardStore {
@@ -185,8 +188,44 @@ impl ClipboardStore {
                 suppress_existing_until: None,
                 last_activity_at: None,
                 active_id: None,
+                persistence_dir: None,
             }),
             paused: AtomicBool::new(false),
+        }
+    }
+
+    /// Inicia el almacén cargando el historial y las fotos guardadas en disco
+    pub fn with_persistence(base_dir: PathBuf) -> Self {
+        let _ = persistence::init_storage_dirs(&base_dir);
+        let (next_id, items) = persistence::load_history(&base_dir);
+        let active_id = items.front().map(|c| c.id);
+
+        println!(
+            "[ClipStack] Historial cargado desde disco: {} elementos",
+            items.len()
+        );
+
+        Self {
+            inner: Mutex::new(ClipboardStoreInner {
+                items,
+                next_id,
+                ignore_until: None,
+                last_internal_text: None,
+                last_internal_image: None,
+                suppress_existing_until: None,
+                last_activity_at: None,
+                active_id,
+                persistence_dir: Some(base_dir),
+            }),
+            paused: AtomicBool::new(false),
+        }
+    }
+
+    fn persist_locked(guard: &ClipboardStoreInner) {
+        if let Some(dir) = &guard.persistence_dir
+            && let Err(err) = persistence::save_history(dir, guard.next_id, &guard.items)
+        {
+            eprintln!("[ClipStack] Error guardando historial: {err}");
         }
     }
 
@@ -209,6 +248,7 @@ impl ClipboardStore {
             guard.last_internal_image = None;
             guard.suppress_existing_until = None;
             guard.last_activity_at = None;
+            Self::persist_locked(&guard);
         }
     }
 
@@ -383,6 +423,7 @@ impl ClipboardStore {
         guard.last_internal_image = None;
         guard.suppress_existing_until = None;
 
+        Self::persist_locked(&guard);
         Some(dto)
     }
 
@@ -471,6 +512,12 @@ impl ClipboardStore {
         let id = guard.next_id;
         guard.next_id += 1;
 
+        if let Some(dir) = &guard.persistence_dir
+            && let Err(err) = persistence::save_image_file(dir, id, &image_png)
+        {
+            eprintln!("[ClipStack] Error guardando PNG: {err}");
+        }
+
         let clip = StoredClip {
             id,
             kind: ClipKind::Image,
@@ -493,6 +540,7 @@ impl ClipboardStore {
         guard.last_internal_image = None;
         guard.suppress_existing_until = None;
 
+        Self::persist_locked(&guard);
         Some(dto)
     }
 
@@ -532,19 +580,21 @@ impl ClipboardStore {
     pub fn toggle_pin(&self, id: u64) -> Vec<ClipItemDto> {
         if let Ok(mut guard) = self.inner.lock() {
             if let Some(pos) = guard.items.iter().position(|item| item.id == id)
-                && let Some(mut clip) = guard.items.remove(pos) {
-                    clip.pinned = !clip.pinned;
-                    if clip.pinned {
-                        guard.items.push_front(clip);
-                    } else {
-                        let insert_idx = guard
-                            .items
-                            .iter()
-                            .position(|c| !c.pinned)
-                            .unwrap_or(guard.items.len());
-                        guard.items.insert(insert_idx, clip);
-                    }
+                && let Some(mut clip) = guard.items.remove(pos)
+            {
+                clip.pinned = !clip.pinned;
+                if clip.pinned {
+                    guard.items.push_front(clip);
+                } else {
+                    let insert_idx = guard
+                        .items
+                        .iter()
+                        .position(|c| !c.pinned)
+                        .unwrap_or(guard.items.len());
+                    guard.items.insert(insert_idx, clip);
                 }
+                Self::persist_locked(&guard);
+            }
             return guard.items.iter().map(|item| item.to_dto()).collect();
         }
         Vec::new()
@@ -561,6 +611,7 @@ impl ClipboardStore {
                         .or_else(|| guard.items.front())
                         .map(|c| c.id);
                 }
+                Self::persist_locked(&guard);
             }
             return guard.items.iter().map(|item| item.to_dto()).collect();
         }
@@ -576,6 +627,7 @@ impl ClipboardStore {
                 } else {
                     Some(trimmed)
                 };
+                Self::persist_locked(&guard);
             }
             return guard.items.iter().map(|item| item.to_dto()).collect();
         }
@@ -586,7 +638,9 @@ impl ClipboardStore {
         let mut guard = self.inner.lock().ok()?;
         let clip = guard.items.iter_mut().find(|item| item.id == id)?;
         clip.ocr_text = Some(ocr_text);
-        Some(clip.to_dto())
+        let dto = clip.to_dto();
+        Self::persist_locked(&guard);
+        Some(dto)
     }
 }
 
@@ -600,7 +654,7 @@ mod tests {
         let first = store.add_text("fijado".into()).unwrap();
         store.toggle_pin(first.id);
 
-        for i in 1..=22 {
+        for i in 1..=55 {
             store.add_text(format!("item {i}"));
         }
 
@@ -608,7 +662,7 @@ mod tests {
         assert_eq!(all.len(), MAX_ITEMS);
         assert_eq!(all[0].id, first.id);
         assert!(all[0].pinned);
-        assert_eq!(all[1].text_preview, "item 22");
+        assert_eq!(all[1].text_preview, "item 55");
     }
 
     #[test]
@@ -631,11 +685,9 @@ mod tests {
         let b = store.add_text("B".into()).unwrap();
         let _c = store.add_text("C".into()).unwrap();
 
-        // Seleccionamos B manualmente y luego movemos A al frente fijándolo
         store.get_by_id(b.id).unwrap();
         store.toggle_pin(a.id);
 
-        // El orden ahora es [A(pin), C, B]; avanzar +1 desde B debe volver a A
         let (_idx, next) = store.step_and_get(1).unwrap();
         assert_eq!(next.id, a.id);
     }

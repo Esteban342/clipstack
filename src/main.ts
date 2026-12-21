@@ -427,7 +427,7 @@ function updateRailAndPreview(filtered: ClipItem[], shouldScroll: boolean): void
 function renderList(shouldScroll = false): void {
   const filtered = store.getFilteredItems();
   const selectedIndex = store.getSelectedIndex();
-  counterEl.textContent = `${filtered.length} / 20`;
+  counterEl.textContent = `${filtered.length} / 50`;
   rowsEl.innerHTML = "";
 
   if (filtered.length === 0) {
