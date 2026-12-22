@@ -9,12 +9,17 @@ use input::hotkeys::register_global_shortcuts;
 use std::sync::Arc;
 use storage::manager::ClipboardStore;
 use tauri::Manager;
+use tauri_plugin_autostart::MacosLauncher;
 use tray::setup_tray;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            None,
+        ))
         .setup(|app| {
             let store = match app.path().app_local_data_dir() {
                 Ok(dir) => Arc::new(ClipboardStore::with_persistence(dir)),
