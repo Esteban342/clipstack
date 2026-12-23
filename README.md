@@ -1,5 +1,5 @@
 # ClipStack 
-
+ 
 Gestor de portapapeles para Windows 11 enfocado en velocidad, privacidad y bajo consumo de memoria. Nace para evitar el cambio constante entre ventanas al copiar varios textos o imágenes seguidas, manteniendo un historial temporal accesible mediante atajos globales sin arrastrar estilos ni fondos HTML de páginas web.
 
 <!--
