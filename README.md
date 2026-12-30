@@ -6,7 +6,7 @@ Gestor de portapapeles para Windows 11 enfocado en velocidad, privacidad y bajo 
 Cuando guardes tus capturas finales en docs/, puedes activar la imagen quitando estas líneas de comentario:
 ![Vista principal de ClipStack](docs/preview.png)
 -->
-
+ 
 ## Cómo funciona 
 
 ClipStack corre oculto en segundo plano junto al reloj de Windows. Cada vez que copias texto o una imagen (`Ctrl + C` o `Win + Shift + S`), un monitor de eventos de Windows lo captura al instante sin consultar el portapapeles por intervalos. Si es texto, elimina espacios invisibles y saltos de línea excesivos; si es una captura o foto, la comprime a PNG en memoria y genera una miniatura ligera para la interfaz.
