@@ -61,17 +61,28 @@ export function createClipRow(
   item: ClipItem,
   index: number,
   isSelected: boolean,
-  onPaste: (item: ClipItem) => void,
+  isChecked: boolean,
+  onPaste: (item: ClipItem, event: MouseEvent) => void,
   onHover: (index: number) => void,
   onContextMenu: (item: ClipItem, index: number, event: MouseEvent) => void
 ): HTMLElement {
   const row = document.createElement("div");
   row.className = isSelected ? "clip-row selected" : "clip-row";
   if (item.pinned) row.classList.add("pinned");
+  if (isChecked) row.classList.add("checked");
 
   const num = document.createElement("span");
   num.className = "row-num";
-  num.textContent = index < 9 ? String(index + 1) : "·";
+  if (isChecked) {
+    const circle = document.createElement("span");
+    circle.className = "circle-check";
+    const dot = document.createElement("span");
+    dot.className = "circle-dot";
+    circle.appendChild(dot);
+    num.appendChild(circle);
+  } else {
+    num.textContent = index < 9 ? String(index + 1) : "·";
+  }
 
   const icon = createRowIcon(item.kind);
 
@@ -98,8 +109,8 @@ export function createClipRow(
     onHover(index);
   });
 
-  row.addEventListener("click", () => {
-    onPaste(item);
+  row.addEventListener("click", (event) => {
+    onPaste(item, event);
   });
 
   row.addEventListener("contextmenu", (event) => {
