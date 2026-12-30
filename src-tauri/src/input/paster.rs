@@ -208,3 +208,44 @@ pub fn copy_text_only(text: &str, store: &Arc<ClipboardStore>) -> Result<(), Str
     store.ignore_changes_for(Duration::from_millis(1200));
     Ok(())
 }
+/// Une varios textos seleccionados en orden y los pega todos juntos
+pub fn paste_multiple_texts(
+    ids: &[u64],
+    store: &Arc<ClipboardStore>,
+    window: &WebviewWindow,
+) -> Result<(), String> {
+    let mut parts = Vec::new();
+    for &id in ids {
+        if let Some(clip) = store.get_by_id(id)
+            && clip.kind == ClipKind::Text
+            && let Some(text) = clip.text
+        {
+            parts.push(text);
+        }
+    }
+
+    if parts.is_empty() {
+        return Err(String::from("No hay textos válidos seleccionados"));
+    }
+
+    let joined = parts.join("\n");
+    copy_text_only(&joined, store)?;
+
+    let _ = window.hide();
+    std::thread::sleep(Duration::from_millis(65));
+
+    let mut enigo = Enigo::new(&Settings::default())
+        .map_err(|e| format!("No se pudo iniciar simulador de teclado: {e}"))?;
+
+    enigo
+        .key(Key::Control, Press)
+        .map_err(|e| format!("Error presionando Ctrl: {e}"))?;
+    enigo
+        .key(Key::Unicode('v'), Click)
+        .map_err(|e| format!("Error presionando V: {e}"))?;
+    enigo
+        .key(Key::Control, Release)
+        .map_err(|e| format!("Error soltando Ctrl: {e}"))?;
+
+    Ok(())
+}

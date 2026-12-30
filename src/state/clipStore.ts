@@ -14,9 +14,14 @@ export class ClipStore {
   private filter: FilterKind = "all";
   private searchQuery = "";
   private selectedIndex = 0;
+  private multiSelectedIds: number[] = [];
 
   setItems(items: ClipItem[]): void {
     this.items = items;
+    const validIds = new Set(items.map((i) => i.id));
+    this.multiSelectedIds = this.multiSelectedIds.filter((id) =>
+      validIds.has(id)
+    );
     this.clampSelection();
   }
 
@@ -32,6 +37,31 @@ export class ClipStore {
 
   getSearchQuery(): string {
     return this.searchQuery;
+  }
+
+  toggleMultiSelect(item: ClipItem): boolean {
+    if (item.kind !== "text") return false;
+    const exists = this.multiSelectedIds.includes(item.id);
+    if (exists) {
+      this.multiSelectedIds = this.multiSelectedIds.filter(
+        (id) => id !== item.id
+      );
+    } else {
+      this.multiSelectedIds = [...this.multiSelectedIds, item.id];
+    }
+    return true;
+  }
+
+  isMultiSelected(id: number): boolean {
+    return this.multiSelectedIds.includes(id);
+  }
+
+  getMultiSelectedIds(): number[] {
+    return this.multiSelectedIds;
+  }
+
+  clearMultiSelect(): void {
+    this.multiSelectedIds = [];
   }
 
   getFilteredItems(): ClipItem[] {

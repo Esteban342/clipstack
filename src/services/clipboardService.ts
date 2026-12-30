@@ -10,6 +10,10 @@ export async function pasteClip(id: number): Promise<void> {
   return invoke<void>("paste_clip", { id });
 }
 
+export async function pasteMultipleClips(ids: number[]): Promise<void> {
+  return invoke<void>("paste_multiple_clips", { ids });
+}
+
 export async function togglePinClip(id: number): Promise<ClipItem[]> {
   return invoke<ClipItem[]>("toggle_pin_clip", { id });
 }

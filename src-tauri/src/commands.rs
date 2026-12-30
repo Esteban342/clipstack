@@ -46,3 +46,11 @@ pub fn copy_ocr_text(id: u64, store: State<'_, Arc<ClipboardStore>>) -> Result<(
         .ok_or_else(|| String::from("Esta imagen no tiene texto OCR"))?;
     copy_text_only(&ocr, store.inner())
 }
+#[tauri::command]
+pub fn paste_multiple_clips(
+    ids: Vec<u64>,
+    store: State<'_, Arc<ClipboardStore>>,
+    window: WebviewWindow,
+) -> Result<(), String> {
+    crate::input::paster::paste_multiple_texts(&ids, store.inner(), &window)
+}

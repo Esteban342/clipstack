@@ -58,6 +58,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_clips,
             commands::paste_clip,
+            commands::paste_multiple_clips,
             commands::toggle_pin_clip,
             commands::delete_clip,
             commands::rename_clip,
