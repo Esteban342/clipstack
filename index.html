@@ -9,60 +9,89 @@
   </head>
   <body>
     <main id="palette" class="palette">
-      <header class="top-bar">
-        <svg
-          class="search-icon"
-          width="15"
-          height="15"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <circle cx="11" cy="11" r="8"></circle>
-          <path d="m21 21-4.3-4.3"></path>
-        </svg>
-        <input
-          id="search-input"
-          class="search-input"
-          type="text"
-          spellcheck="false"
-          placeholder="Buscar en el historial... (presiona /)"
-          autocomplete="off"
-        />
-        <div class="filter-tabs" role="tablist">
-          <button class="filter-tab active" data-filter="all">Todo</button>
-          <button class="filter-tab" data-filter="text">Texto</button>
-          <button class="filter-tab" data-filter="image">Fotos</button>
-        </div>
-      </header>
+      <section id="main-view" class="view">
+        <header class="top-bar">
+          <svg
+            class="search-icon"
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input
+            id="search-input"
+            class="search-input"
+            type="text"
+            spellcheck="false"
+            placeholder="Buscar en el historial... (presiona /)"
+            autocomplete="off"
+          />
+          <div class="filter-tabs" role="tablist">
+            <button class="filter-tab active" data-filter="all">Todo</button>
+            <button class="filter-tab" data-filter="text">Texto</button>
+            <button class="filter-tab" data-filter="image">Fotos</button>
+          </div>
+          <button id="open-settings-btn" class="gear-btn" title="Ajustes (Ctrl + ,)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
+              <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+          </button>
+        </header>
 
-      <section class="workspace">
-        <div id="list-pane" class="list-pane">
-          <div id="selection-rail" class="selection-rail"></div>
-          <div id="clip-rows" class="clip-rows"></div>
-        </div>
+        <section class="workspace">
+          <div id="list-pane" class="list-pane">
+            <div id="selection-rail" class="selection-rail"></div>
+            <div id="clip-rows" class="clip-rows"></div>
+          </div>
 
-        <aside class="preview-pane">
-          <div id="preview-stage" class="preview-stage"></div>
-          <div id="preview-specs" class="preview-specs"></div>
-        </aside>
+          <aside class="preview-pane">
+            <div id="preview-stage" class="preview-stage"></div>
+            <div id="preview-specs" class="preview-specs"></div>
+          </aside>
+        </section>
+
+        <footer class="bottom-bar" data-tauri-drag-region>
+          <div class="brand-word" data-tauri-drag-region>
+            Clip<span>Stack</span> · <span id="counter">0</span>
+          </div>
+          <div class="hints">
+            <span class="hint-item"><kbd>Rueda</kbd><kbd>↑↓</kbd></span>
+            <span class="hint-item"><kbd>↵</kbd> <span id="hint-paste">pegar</span></span>
+            <span class="hint-item"><kbd>P</kbd> <span id="hint-pin">fijar</span></span>
+            <span class="hint-item"><kbd>Supr</kbd> <span id="hint-del">borrar</span></span>
+            <span class="hint-item"><kbd id="hint-ctx">Clic der.</kbd></span>
+          </div>
+        </footer>
       </section>
 
-      <footer class="bottom-bar" data-tauri-drag-region>
-        <div class="brand-word" data-tauri-drag-region>
-          Clip<span>Stack</span> · <span id="counter">0</span>
-        </div>
-        <div class="hints">
-          <span class="hint-item"><kbd>Rueda</kbd><kbd>↑↓</kbd></span>
-          <span class="hint-item"><kbd>↵</kbd> pegar</span>
-          <span class="hint-item"><kbd>P</kbd> fijar</span>
-          <span class="hint-item"><kbd>Supr</kbd> borrar</span>
-          <span class="hint-item"><kbd>Clic der.</kbd></span>
-        </div>
-      </footer>
+      <section id="settings-view" class="view" hidden>
+        <header class="settings-header">
+          <button id="back-settings-btn" class="back-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m12 19-7-7 7-7"></path>
+              <path d="M19 12H5"></path>
+            </svg>
+            <span id="settings-back-label">Volver</span>
+          </button>
+
+          <div class="settings-tabs">
+            <button class="settings-tab active" data-tab="general">General</button>
+            <button class="settings-tab" data-tab="appearance">Apariencia</button>
+            <button class="settings-tab" data-tab="hotkeys">Atajos</button>
+            <button class="settings-tab" data-tab="privacy">Privacidad</button>
+          </div>
+        </header>
+
+        <div id="settings-body" class="settings-body"></div>
+      </section>
     </main>
 
     <div id="context-menu" class="context-menu" role="menu" hidden></div>

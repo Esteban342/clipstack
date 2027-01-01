@@ -43,8 +43,8 @@ fn truncate_clean(text: &str, max_chars: usize) -> String {
     }
 }
 
+pub fn get_active_window_title() -> Option<String> {
 #[cfg(target_os = "windows")]
-fn get_active_window_title() -> Option<String> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
 
     let hwnd = unsafe { GetForegroundWindow() };

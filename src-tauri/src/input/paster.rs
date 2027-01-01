@@ -1,4 +1,5 @@
 use crate::storage::manager::{compute_rgb_fingerprint, ClipKind, ClipboardStore, StoredClip};
+use crate::storage::settings::SettingsStore;
 use arboard::{Clipboard, ImageData};
 use enigo::{
     Direction::{Click, Press, Release},
@@ -130,8 +131,12 @@ pub fn paste_clip_by_id(
 
 /// Cambia en vivo el último elemento pegado esperando a que sueltes Q/W
 /// y dando 100 ms para que Google Docs procese el Ctrl+Z limpio.
-pub fn swap_live_clip(delta: isize, store: &Arc<ClipboardStore>) -> Result<(), String> {
-    let should_undo = store.has_recent_activity();
+pub fn swap_live_clip(
+    delta: isize,
+    store: &Arc<ClipboardStore>,
+    settings: &Arc<SettingsStore>,
+) -> Result<(), String> {
+    let should_undo = settings.is_live_undo_enabled() && store.has_recent_activity();
 
     let Some((index, clip)) = store.step_and_get(delta) else {
         return Ok(());

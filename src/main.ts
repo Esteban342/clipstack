@@ -2,6 +2,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createClipRow } from "./components/ClipCard";
 import { ContextMenu } from "./components/ContextMenu";
 import { PreviewPane } from "./components/PreviewPane";
+import { SettingsView } from "./components/SettingsView";
 import {
   copyOcrText,
   deleteClip,
@@ -14,11 +15,25 @@ import {
   renameClip,
   togglePinClip,
 } from "./services/clipboardService";
+import {
+  clearEverything,
+  fetchAutostart,
+  fetchSettings,
+  saveSettings,
+  updateAutostart,
+} from "./services/settingsService";
 import { ClipStore, type FilterKind } from "./state/clipStore";
 import type { ClipItem } from "./types/clipboard";
+import type { AppSettings } from "./types/settings";
 
 const store = new ClipStore();
 const paletteEl = document.getElementById("palette") as HTMLElement;
+const mainViewEl = document.getElementById("main-view") as HTMLElement;
+const settingsViewEl = document.getElementById("settings-view") as HTMLElement;
+const settingsBodyEl = document.getElementById("settings-body") as HTMLElement;
+const openSettingsBtn = document.getElementById("open-settings-btn") as HTMLButtonElement;
+const backSettingsBtn = document.getElementById("back-settings-btn") as HTMLButtonElement;
+const settingsTabBtns = document.querySelectorAll<HTMLButtonElement>(".settings-tab");
 const listPaneEl = document.getElementById("list-pane") as HTMLElement;
 const railEl = document.getElementById("selection-rail") as HTMLElement;
 const rowsEl = document.getElementById("clip-rows") as HTMLElement;
@@ -34,6 +49,7 @@ let isHiding = false;
 let renamingId: number | null = null;
 let showImageText = false;
 let errorTimer: number | undefined;
+let currentSettings: AppSettings | null = null;
 
 function showErrorToast(message: string): void {
   errorToastEl.textContent = message;
@@ -44,27 +60,98 @@ function showErrorToast(message: string): void {
   }, 3000);
 }
 
+function applyAppearanceAndLang(settings: AppSettings): void {
+  document.documentElement.style.setProperty("--accent", settings.accent);
+  const es = settings.lang === "es";
+  searchInput.placeholder = es
+    ? "Buscar en el historial... (presiona /)"
+    : "Search history... (press /)";
+
+  const setText = (id: string, val: string) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  };
+  setText("hint-paste", es ? "pegar" : "paste");
+  setText("hint-pin", es ? "fijar" : "pin");
+  setText("hint-del", es ? "borrar" : "delete");
+  setText("hint-ctx", es ? "Clic der." : "Right click");
+  setText("settings-back-label", es ? "Volver" : "Back");
+
+  filterTabs.forEach((t) => {
+    if (t.dataset.filter === "all") t.textContent = es ? "Todo" : "All";
+    if (t.dataset.filter === "text") t.textContent = es ? "Texto" : "Text";
+    if (t.dataset.filter === "image") t.textContent = es ? "Fotos" : "Photos";
+  });
+
+  settingsTabBtns.forEach((t) => {
+    if (t.dataset.tab === "general") t.textContent = "General";
+    if (t.dataset.tab === "appearance") t.textContent = es ? "Apariencia" : "Appearance";
+    if (t.dataset.tab === "hotkeys") t.textContent = es ? "Atajos" : "Shortcuts";
+    if (t.dataset.tab === "privacy") t.textContent = es ? "Privacidad" : "Privacy";
+  });
+}
+
+const settingsView = new SettingsView(
+  settingsViewEl,
+  settingsBodyEl,
+  backSettingsBtn,
+  settingsTabBtns,
+  {
+    onClose: () => {
+      mainViewEl.hidden = false;
+    },
+    onSaveSettings: async (next) => {
+      try {
+        const saved = await saveSettings(next);
+        currentSettings = saved;
+        applyAppearanceAndLang(saved);
+      } catch (err) {
+        showErrorToast(`Error en ajustes: ${String(err)}`);
+      }
+    },
+    onToggleAutostart: async (enabled) => {
+      try {
+        await updateAutostart(enabled);
+      } catch (err) {
+        showErrorToast(`Error cambiando autostart: ${String(err)}`);
+      }
+    },
+    onClearEverything: async () => {
+      try {
+        await clearEverything();
+      } catch (err) {
+        showErrorToast(`Error al vaciar: ${String(err)}`);
+      }
+    },
+  }
+);
+
+async function openSettings(): Promise<void> {
+  contextMenu.close();
+  const [settings, autostart] = await Promise.all([
+    fetchSettings(),
+    fetchAutostart(),
+  ]);
+  currentSettings = settings;
+  mainViewEl.hidden = true;
+  settingsView.open(settings, autostart);
+}
+
+openSettingsBtn.addEventListener("click", () => {
+  void openSettings();
+});
+
 const contextMenu = new ContextMenu(contextMenuEl, {
-  onPaste: (item) => {
-    void handlePaste(item);
-  },
+  onPaste: (item) => void handlePaste(item),
   onToggleImageText: (item) => {
     contextMenu.close();
     showImageText = !showImageText;
     renderCurrentPreview(item);
   },
-  onCopyExtractedText: (item) => {
-    void handleCopyExtractedText(item);
-  },
-  onTogglePin: (item) => {
-    void handleTogglePin(item);
-  },
-  onRename: (item) => {
-    startRename(item);
-  },
-  onDelete: (item) => {
-    void handleDelete(item);
-  },
+  onCopyExtractedText: (item) => void handleCopyExtractedText(item),
+  onTogglePin: (item) => void handleTogglePin(item),
+  onRename: (item) => startRename(item),
+  onDelete: (item) => void handleDelete(item),
 });
 
 const previewPane = new PreviewPane(previewStageEl, previewSpecsEl, {
@@ -72,9 +159,7 @@ const previewPane = new PreviewPane(previewStageEl, previewSpecsEl, {
     showImageText = !showImageText;
     renderCurrentPreview(item);
   },
-  onCopyExtractedText: (item, btn) => {
-    void handleCopyExtractedText(item, btn);
-  },
+  onCopyExtractedText: (item, btn) => void handleCopyExtractedText(item, btn),
   onSubmitRename: (item, newTitle) => {
     renamingId = null;
     renameClip(item.id, newTitle)
@@ -83,9 +168,7 @@ const previewPane = new PreviewPane(previewStageEl, previewSpecsEl, {
         store.selectById(item.id);
         renderList(true);
       })
-      .catch((err) => {
-        showErrorToast(`Error al renombrar: ${String(err)}`);
-      });
+      .catch((err) => showErrorToast(`Error al renombrar: ${String(err)}`));
   },
   onCancelRename: (item) => {
     renamingId = null;
@@ -236,9 +319,10 @@ function renderList(shouldScroll = false): void {
   const filtered = store.getFilteredItems();
   const selectedIndex = store.getSelectedIndex();
   const multiCount = store.getMultiSelectedIds().length;
+  const es = currentSettings?.lang !== "en";
   counterEl.textContent =
     multiCount > 0
-      ? `${multiCount} seleccionados · ↵ pegar`
+      ? `${multiCount} ${es ? "seleccionados" : "selected"} · ↵`
       : `${filtered.length} / 50`;
   rowsEl.innerHTML = "";
 
@@ -248,8 +332,10 @@ function renderList(shouldScroll = false): void {
     empty.className = "empty-list";
     const query = store.getSearchQuery();
     empty.textContent = query
-      ? `Nada coincide con "${query}"`
-      : "Copia textos o imágenes (Ctrl + C / Win + Shift + S)";
+      ? `${es ? "Nada coincide con" : "No results for"} "${query}"`
+      : es
+        ? "Copia textos o imágenes (Ctrl + C / Win + Shift + S)"
+        : "Copy text or images (Ctrl + C / Win + Shift + S)";
     rowsEl.appendChild(empty);
     renderCurrentPreview(null);
     return;
@@ -335,22 +421,30 @@ listPaneEl.addEventListener(
   { passive: false }
 );
 
-window.addEventListener("click", () => {
-  contextMenu.close();
-});
-
-window.addEventListener("contextmenu", (event) => {
-  event.preventDefault();
-});
+window.addEventListener("click", () => contextMenu.close());
+window.addEventListener("contextmenu", (event) => event.preventDefault());
 
 window.addEventListener("keydown", (event: KeyboardEvent) => {
+  if (settingsView.isOpen()) {
+    if (settingsView.handleKeyDown(event)) return;
+    if (event.key === "Escape" || (event.ctrlKey && event.key === ",")) {
+      event.preventDefault();
+      settingsView.close();
+    }
+    return;
+  }
+
+  if (event.ctrlKey && event.key === ",") {
+    event.preventDefault();
+    void openSettings();
+    return;
+  }
+
   const activeEl = document.activeElement;
   const typingInSearch = activeEl === searchInput;
   const typingInInput = activeEl instanceof HTMLInputElement;
 
-  if (typingInInput && !typingInSearch) {
-    return;
-  }
+  if (typingInInput && !typingInSearch) return;
 
   if (event.key === "/" && !typingInInput) {
     event.preventDefault();
@@ -453,7 +547,12 @@ window.addEventListener("keydown", (event: KeyboardEvent) => {
 
 async function init(): Promise<void> {
   try {
-    const initialClips = await fetchClips();
+    const [initialClips, settings] = await Promise.all([
+      fetchClips(),
+      fetchSettings(),
+    ]);
+    currentSettings = settings;
+    applyAppearanceAndLang(settings);
     store.setItems(initialClips);
     renderList();
   } catch (err) {
@@ -469,6 +568,7 @@ async function init(): Promise<void> {
 
   await onPopupOpened(async () => {
     const latest = await fetchClips();
+    if (settingsView.isOpen()) settingsView.close();
     renamingId = null;
     showImageText = false;
     store.clearMultiSelect();
