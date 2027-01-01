@@ -1,8 +1,9 @@
 use crate::clipboard::cleaner::clean_text;
-use crate::clipboard::context::build_image_context;
+use crate::clipboard::context::{build_image_context, get_active_window_title};
 use crate::clipboard::ocr::extract_text_from_png;
 use crate::clipboard::privacy::is_clipboard_private;
 use crate::storage::manager::{compute_rgb_fingerprint, ClipboardStore};
+use crate::storage::settings::SettingsStore;
 use arboard::Clipboard;
 use base64::prelude::*;
 use clipboard_master::{CallbackResult, ClipboardHandler, Master};
@@ -19,6 +20,7 @@ const MAX_PNG_BYTES: usize = 10 * 1024 * 1024;
 
 struct ClipMonitorHandler {
     store: Arc<ClipboardStore>,
+    settings: Arc<SettingsStore>,
     app_handle: AppHandle,
     clipboard: Option<Clipboard>,
     ocr_tx: SyncSender<(u64, Vec<u8>)>,
@@ -27,12 +29,14 @@ struct ClipMonitorHandler {
 impl ClipMonitorHandler {
     fn new(
         store: Arc<ClipboardStore>,
+        settings: Arc<SettingsStore>,
         app_handle: AppHandle,
         ocr_tx: SyncSender<(u64, Vec<u8>)>,
     ) -> Self {
         let clipboard = Clipboard::new().ok();
         Self {
             store,
+            settings,
             app_handle,
             clipboard,
             ocr_tx,
@@ -50,8 +54,15 @@ impl ClipMonitorHandler {
             return;
         }
 
-        if is_clipboard_private() {
+        if self.settings.should_ignore_private() && is_clipboard_private() {
             println!("[ClipStack] Contenido privado ignorado (contraseña / incógnito)");
+            return;
+        }
+
+        if let Some(title) = get_active_window_title()
+            && self.settings.is_title_excluded(&title)
+        {
+            println!("[ClipStack] Ventana excluida ignorada");
             return;
         }
 
@@ -144,7 +155,6 @@ impl ClipMonitorHandler {
                     let clip_id = dto.id;
                     let _ = self.app_handle.emit("clipboard-updated", dto);
 
-                    // Enviar a la cola única de OCR sin abrir hilos nuevos cada vez
                     let _ = self.ocr_tx.try_send((clip_id, png_for_ocr));
                 }
             }
@@ -164,28 +174,32 @@ impl ClipboardHandler for ClipMonitorHandler {
     }
 }
 
-pub fn start_clipboard_listener(store: Arc<ClipboardStore>, app_handle: AppHandle) {
+pub fn start_clipboard_listener(
+    store: Arc<ClipboardStore>,
+    settings: Arc<SettingsStore>,
+    app_handle: AppHandle,
+) {
     let (ocr_tx, ocr_rx) = mpsc::sync_channel::<(u64, Vec<u8>)>(8);
 
-    // Único hilo trabajador para procesar la cola OCR en orden
     let store_ocr = Arc::clone(&store);
     let handle_ocr = app_handle.clone();
     std::thread::spawn(move || {
         while let Ok((clip_id, png_for_ocr)) = ocr_rx.recv() {
             if let Some(ocr_text) = extract_text_from_png(&png_for_ocr)
-                && let Some(updated_dto) = store_ocr.set_ocr_text(clip_id, ocr_text) {
-                    println!(
-                        "[ClipStack] OCR detectado (id={}): {} caracteres",
-                        clip_id,
-                        updated_dto.ocr_text.as_deref().map_or(0, str::len)
-                    );
-                    let _ = handle_ocr.emit("clipboard-updated", updated_dto);
-                }
+                && let Some(updated_dto) = store_ocr.set_ocr_text(clip_id, ocr_text)
+            {
+                println!(
+                    "[ClipStack] OCR detectado (id={}): {} caracteres",
+                    clip_id,
+                    updated_dto.ocr_text.as_deref().map_or(0, str::len)
+                );
+                let _ = handle_ocr.emit("clipboard-updated", updated_dto);
+            }
         }
     });
 
     std::thread::spawn(move || {
-        let handler = ClipMonitorHandler::new(store, app_handle, ocr_tx);
+        let handler = ClipMonitorHandler::new(store, settings, app_handle, ocr_tx);
         match Master::new(handler) {
             Ok(mut master) => {
                 if let Err(err) = master.run() {

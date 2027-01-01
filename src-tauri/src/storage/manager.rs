@@ -252,6 +252,19 @@ impl ClipboardStore {
         }
     }
 
+    /// Vacía absolutamente todo el historial, incluidos los elementos fijados
+    pub fn clear_everything(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.items.clear();
+            guard.active_id = None;
+            guard.last_internal_text = None;
+            guard.last_internal_image = None;
+            guard.suppress_existing_until = None;
+            guard.last_activity_at = None;
+            Self::persist_locked(&guard);
+        }
+    }
+
     pub fn ignore_changes_for(&self, duration: Duration) {
         if let Ok(mut guard) = self.inner.lock() {
             if duration.is_zero() {
